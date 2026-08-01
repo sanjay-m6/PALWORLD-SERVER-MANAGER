@@ -340,7 +340,10 @@ export function setupEventListeners() {
       const incomingLine = data.line;
 
       // Optimize progress line replacement to prevent log bloat and UI lag
-      const isProgressLine = incomingLine.includes("Update state") && incomingLine.includes("progress:");
+      const isProgressLine = 
+        (incomingLine.includes("Update state") && incomingLine.includes("progress:")) ||
+        /\[\s*\d+%\s*\]/.test(incomingLine) ||
+        incomingLine.includes("Downloading update");
 
       if (isProgressLine) {
         const lines = currentLog.split('\n');
@@ -348,7 +351,11 @@ export function setupEventListeners() {
         for (let i = lines.length - 1; i >= 0; i--) {
           const line = lines[i].trim();
           if (line === '') continue;
-          if (line.includes("Update state") && line.includes("progress:")) {
+          const lineIsProgress = 
+            (line.includes("Update state") && line.includes("progress:")) ||
+            /\[\s*\d+%\s*\]/.test(line) ||
+            line.includes("Downloading update");
+          if (lineIsProgress) {
             lines[i] = incomingLine.replace(/\r?\n$/, '');
             currentLog = lines.join('\n') + '\n';
             replaced = true;

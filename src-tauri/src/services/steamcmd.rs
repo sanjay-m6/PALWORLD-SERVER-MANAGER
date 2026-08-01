@@ -279,6 +279,9 @@ impl SteamCmdService {
         let progress_re = regex::Regex::new(
             r"Update state \((0x[0-9a-fA-F]+)\) ([^,]+), progress: ([0-9.]+)\s+\((\d+)\s+/\s+(\d+)\)"
         ).unwrap();
+        let percent_re = regex::Regex::new(
+            r"\[\s*([0-9.]+)%\]\s*(.*?)(?:\s*\(([\d,]+)\s+of\s+([\d,]+)\s*(?:KB|MB|B)?\))?$"
+        ).unwrap();
 
         while let Ok(n) = stdout.read(&mut buffer).await {
             if n == 0 {
@@ -317,6 +320,29 @@ impl SteamCmdService {
                                         progress,
                                         bytes_downloaded: downloaded,
                                         bytes_total: total,
+                                    });
+                                }
+                            } else if let Some(caps) = percent_re.captures(trimmed) {
+                                let progress: f32 = caps.get(1).map_or(0.0, |m| m.as_str().parse().unwrap_or(0.0));
+                                let status = caps.get(2).map_or("", |m| m.as_str().trim());
+                                let dl_val: u64 = caps.get(3).map_or(0, |m| m.as_str().replace(',', "").parse().unwrap_or(0)) * 1024;
+                                let tot_val: u64 = caps.get(4).map_or(0, |m| m.as_str().replace(',', "").parse().unwrap_or(0)) * 1024;
+
+                                let should_emit = (progress - last_progress_pct).abs() >= 0.5 || progress >= 100.0;
+                                if should_emit {
+                                    last_progress_pct = progress;
+
+                                    let _ = app_handle.emit("install-log", InstallLogPayload {
+                                        install_path: install_path.to_string(),
+                                        line: format!("{}\n", trimmed),
+                                    });
+
+                                    let _ = app_handle.emit("install-progress", InstallProgressPayload {
+                                        install_path: install_path.to_string(),
+                                        status: status.to_string(),
+                                        progress,
+                                        bytes_downloaded: dl_val,
+                                        bytes_total: tot_val,
                                     });
                                 }
                             } else {

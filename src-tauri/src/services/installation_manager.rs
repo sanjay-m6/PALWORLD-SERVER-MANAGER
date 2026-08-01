@@ -527,6 +527,9 @@ impl InstallationManager {
                 let state_re = regex::Regex::new(
                     r"Update state \((0x[0-9a-fA-F]+)\) ([^,]+), progress: ([0-9.]+)"
                 ).unwrap();
+                let percent_re = regex::Regex::new(
+                    r"\[\s*([0-9.]+)%\]\s*(.*?)(?:\s*\(([\d,]+)\s+of\s+([\d,]+)\s*(?:KB|MB|B)?\))?$"
+                ).unwrap();
 
                 loop {
                     tokio::select! {
@@ -555,7 +558,7 @@ impl InstallationManager {
                             
                             let mut st = state.lock().unwrap();
                             // Parse line for stages
-                            if trimmed.contains("Checking for available updates") {
+                            if trimmed.contains("Checking for available updates") || trimmed.contains("Checking SteamCMD") {
                                 st.stage = InstallStage::CheckingUpdates;
                                 st.status = "Checking SteamCMD updates...".to_string();
                             } else if trimmed.contains("Connecting to Steam") {
@@ -569,15 +572,18 @@ impl InstallationManager {
                             } else if trimmed.contains("Fetching depot manifest") {
                                 st.stage = InstallStage::FetchingManifest;
                                 st.status = "Fetching depot manifest...".to_string();
-                            } else if trimmed.contains("Allocating") {
+                            } else if trimmed.contains("Allocating") || trimmed.contains("preallocating") {
                                 st.stage = InstallStage::AllocatingDiskSpace;
                                 st.status = "Allocating disk space...".to_string();
-                            } else if trimmed.contains("Verifying installation") {
+                            } else if trimmed.contains("Verifying") || trimmed.contains("Validating") {
                                 st.stage = InstallStage::Verifying;
                                 st.status = "Verifying files...".to_string();
+                            } else if trimmed.contains("Downloading update") || trimmed.contains("Downloading") {
+                                st.stage = InstallStage::Downloading;
+                                st.status = "Downloading dedicated server files...".to_string();
                             }
                             
-                            // Parse download speed regexes
+                            // Parse download speed and progress regexes
                             if let Some(caps) = dl_re.captures(trimmed) {
                                 st.stage = InstallStage::Downloading;
                                 st.status = "Downloading dedicated server files...".to_string();
@@ -600,6 +606,47 @@ impl InstallationManager {
                                     last_progress_time = now;
                                 }
                                 st.bytes_downloaded = bytes_dl;
+                            } else if let Some(caps) = percent_re.captures(trimmed) {
+                                let pct: f32 = caps.get(1).map_or(0.0, |m| m.as_str().parse().unwrap_or(0.0));
+                                st.progress = pct;
+                                let status_desc = caps.get(2).map_or("", |m| m.as_str().trim());
+                                if !status_desc.is_empty() {
+                                    st.status = format!("{}: {:.0}%", status_desc, pct);
+                                    if status_desc.to_lowercase().contains("downloading") {
+                                        st.stage = InstallStage::Downloading;
+                                    } else if status_desc.to_lowercase().contains("validating") || status_desc.to_lowercase().contains("verifying") {
+                                        st.stage = InstallStage::Verifying;
+                                    } else if status_desc.to_lowercase().contains("extracting") {
+                                        st.stage = InstallStage::Installing;
+                                    }
+                                }
+
+                                if let (Some(dl_m), Some(tot_m)) = (caps.get(3), caps.get(4)) {
+                                    let dl_str = dl_m.as_str().replace(',', "");
+                                    let tot_str = tot_m.as_str().replace(',', "");
+                                    let dl_val: u64 = dl_str.parse().unwrap_or(0);
+                                    let tot_val: u64 = tot_str.parse().unwrap_or(0);
+                                    let factor = 1024u64;
+                                    let bytes_dl = dl_val * factor;
+                                    let bytes_tot = tot_val * factor;
+
+                                    let now = Instant::now();
+                                    let elapsed = now.duration_since(last_progress_time).as_secs_f64();
+                                    if elapsed > 0.2 {
+                                        let diff = bytes_dl.saturating_sub(last_progress_bytes);
+                                        let calculated_speed = diff as f64 / elapsed;
+                                        if calculated_speed > 0.0 {
+                                            st.speed_bps = calculated_speed;
+                                            if st.speed_bps > st.peak_speed_bps {
+                                                st.peak_speed_bps = st.speed_bps;
+                                            }
+                                        }
+                                        last_progress_bytes = bytes_dl;
+                                        last_progress_time = now;
+                                    }
+                                    st.bytes_downloaded = bytes_dl;
+                                    st.bytes_total = bytes_tot;
+                                }
                             } else if let Some(caps) = state_re.captures(trimmed) {
                                 let op_state = caps.get(2).unwrap().as_str();
                                 st.progress = caps.get(3).unwrap().as_str().parse::<f32>().unwrap_or(0.0);

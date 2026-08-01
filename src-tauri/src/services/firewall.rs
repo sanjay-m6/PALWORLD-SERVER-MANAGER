@@ -71,6 +71,7 @@ impl FirewallService {
     ) -> Result<FirewallStatus, String> {
         #[cfg(target_os = "windows")]
         {
+            let _ = (game_port, query_port, rcon_port, rest_api_port);
             windows_impl::check_status(server_name)
         }
         #[cfg(target_os = "linux")]
