@@ -12,28 +12,21 @@ pub async fn start_server_installation(
 ) -> Result<(), String> {
     // Write optimization config first
     state.steamcmd.write_optimization_config();
-    
-    let (steamcmd_exe, steamcmd_dir) = {
+
+    let custom_path: Option<String> = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        if let Ok(Some(path)) = db.get_setting("steamcmd_path") {
-            if !path.trim().is_empty() {
-                let exe = std::path::PathBuf::from(path);
-                let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| state.steamcmd.get_steamcmd_dir());
-                (exe, dir)
-            } else {
-                (state.steamcmd.get_steamcmd_exe(), state.steamcmd.get_steamcmd_dir())
-            }
-        } else {
-            (state.steamcmd.get_steamcmd_exe(), state.steamcmd.get_steamcmd_dir())
-        }
+        db.get_setting("steamcmd_path").unwrap_or(None)
     };
-    
+    let steamcmd_exe = state.steamcmd.resolve_configured_exe(custom_path.clone());
+    let steamcmd_dir = steamcmd_exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| state.steamcmd.get_steamcmd_dir());
+
     state.installation_manager.start_installation(
         app_handle,
         server_id,
         branch,
         steamcmd_dir,
         steamcmd_exe,
+        custom_path,
     ).map_err(|e| e.to_string())
 }
 

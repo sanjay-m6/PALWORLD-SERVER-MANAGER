@@ -84,7 +84,9 @@ export const Sidebar: React.FC = () => {
   } = useAppStore();
 
   // Local States for Server Quick Actions Context Menu & Modals
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; server: any } | null>(null);
+  // Anchored via CSS (position: relative on the row, absolute on the menu) rather than
+  // tracked cursor/element coordinates, so no inline `style` positioning is needed.
+  const [contextMenu, setContextMenu] = useState<{ server: any } | null>(null);
 
   // Clone Modal States
   const [cloningServer, setCloningServer] = useState<any | null>(null);
@@ -108,11 +110,7 @@ export const Sidebar: React.FC = () => {
   const handleContextMenu = (e: React.MouseEvent, server: any) => {
     e.preventDefault();
     e.stopPropagation();
-    setContextMenu({
-      x: e.clientX,
-      y: e.clientY,
-      server
-    });
+    setContextMenu({ server });
   };
 
   const handleServerClick = (id: number) => {
@@ -339,53 +337,114 @@ export const Sidebar: React.FC = () => {
               )}
               <div className="space-y-1">
                 {servers.map((server) => (
-                  <button
-                    key={server.id}
-                    id={`nav-server-${server.id}`}
-                    onClick={() => handleServerClick(server.id)}
-                    onContextMenu={(e) => handleContextMenu(e, server)}
-                    className={`group relative flex items-center w-full rounded-lg text-sm transition-all duration-200 overflow-hidden ${
-                      sidebarCollapsed ? 'justify-center p-2.5 has-tooltip' : 'px-3.5 py-2.5 gap-3'
-                    } ${
-                      selectedServerId === server.id
-                        ? 'text-primary-400 bg-primary-500/5 border border-primary-500/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_0_10px_-2px_rgba(59,130,246,0.15)] nav-item-active'
-                        : 'text-dark-400 hover:text-dark-100 hover:bg-dark-800/40 border border-transparent nav-item-hover'
-                    }`}
-                  >
-                    <span className="nav-indicator-line" />
-                    <div className="relative transition-transform duration-200 group-hover:scale-110 group-active:scale-95 shrink-0">
-                      <ServerIcon />
-                      <span
-                        className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full border border-dark-950 ${getStatusColor(server.status)} ${
-                          server.status === 'running' || server.status === 'online' ? 'pulse-status-green' : ''
-                        }`}
-                      />
-                    </div>
-                    {!sidebarCollapsed && (
-                      <>
-                        <span className="truncate font-semibold">{server.name}</span>
+                  <div key={server.id} className="relative">
+                    <button
+                      id={`nav-server-${server.id}`}
+                      onClick={() => handleServerClick(server.id)}
+                      onContextMenu={(e) => handleContextMenu(e, server)}
+                      className={`group relative flex items-center w-full rounded-lg text-sm transition-all duration-200 overflow-hidden ${
+                        sidebarCollapsed ? 'justify-center p-2.5 has-tooltip' : 'px-3.5 py-2.5 gap-3'
+                      } ${
+                        selectedServerId === server.id
+                          ? 'text-primary-400 bg-primary-500/5 border border-primary-500/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_0_10px_-2px_rgba(59,130,246,0.15)] nav-item-active'
+                          : 'text-dark-400 hover:text-dark-100 hover:bg-dark-800/40 border border-transparent nav-item-hover'
+                      }`}
+                    >
+                      <span className="nav-indicator-line" />
+                      <div className="relative transition-transform duration-200 group-hover:scale-110 group-active:scale-95 shrink-0">
+                        <ServerIcon />
+                        <span
+                          className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full border border-dark-950 ${getStatusColor(server.status)} ${
+                            server.status === 'running' || server.status === 'online' ? 'pulse-status-green' : ''
+                          }`}
+                        />
+                      </div>
+                      {!sidebarCollapsed && (
+                        <>
+                          <span className="truncate font-semibold">{server.name}</span>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              setContextMenu({ server });
+                            }}
+                            className="opacity-0 group-hover:opacity-100 ml-auto p-1 rounded hover:bg-dark-800 text-dark-400 hover:text-dark-200 transition-all duration-150 shrink-0"
+                            title="Server Options"
+                          >
+                            <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5">
+                              <path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" />
+                            </svg>
+                          </button>
+                        </>
+                      )}
+                      {sidebarCollapsed && <span className="sidebar-tooltip">{server.name}</span>}
+                    </button>
+
+                    {/* Options Dropdown Menu — CSS-anchored to this row (position: relative above), no inline style */}
+                    {contextMenu && contextMenu.server.id === server.id && (
+                      <div
+                        className="absolute top-full left-0 mt-1 z-[1000] w-48 rounded-lg border border-dark-800/40 bg-dark-950/85 backdrop-blur-md p-1.5 shadow-xl animate-scale-in"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="px-2.5 py-1 text-[9px] font-bold text-dark-500 uppercase tracking-widest border-b border-dark-800/40 mb-1.5 truncate">
+                          {server.name}
+                        </div>
+
+                        {server.status === 'running' || server.status === 'online' ? (
+                          <button
+                            onClick={() => {
+                              handleStopServer(server.id);
+                              setContextMenu(null);
+                            }}
+                            className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-error-400 hover:text-error-300 hover:bg-error-500/10 rounded transition-all duration-150 active:scale-95 disabled:opacity-50"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-error-500 animate-pulse" />
+                            Stop Server
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              handleStartServer(server.id);
+                              setContextMenu(null);
+                            }}
+                            disabled={server.status === 'starting' || server.status === 'stopping' || server.status === 'updating' || server.status === 'restarting'}
+                            className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-success-400 hover:text-success-300 hover:bg-success-500/10 rounded transition-all duration-150 active:scale-95 disabled:opacity-50"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-success-500" />
+                            Start Server
+                          </button>
+                        )}
+
                         <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            e.preventDefault();
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            setContextMenu({
-                              x: rect.left,
-                              y: rect.bottom,
-                              server
-                            });
+                          onClick={() => {
+                            handleCloneServerPrompt(server);
+                            setContextMenu(null);
                           }}
-                          className="opacity-0 group-hover:opacity-100 ml-auto p-1 rounded hover:bg-dark-800 text-dark-400 hover:text-dark-200 transition-all duration-150 shrink-0"
-                          title="Server Options"
+                          className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-primary-400 hover:text-primary-300 hover:bg-primary-500/10 rounded transition-all duration-150 active:scale-95"
                         >
-                          <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5">
-                            <path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" />
+                          <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 text-primary-400">
+                            <path d="M7 9a2 2 0 012-2h6a2 2 0 012 2v6a2 2 0 01-2 2H9a2 2 0 01-2-2V9z" />
+                            <path d="M5 3a2 2 0 00-2 2v6a2 2 0 002 2V5h8a2 2 0 00-2-2H5z" />
                           </svg>
+                          Clone Server
                         </button>
-                      </>
+
+                        <button
+                          onClick={() => {
+                            setServerToDelete(server);
+                            setIsDeleteModalOpen(true);
+                            setContextMenu(null);
+                          }}
+                          className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-error-400 hover:text-error-300 hover:bg-error-500/10 rounded transition-all duration-150 active:scale-95"
+                        >
+                          <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 text-error-400">
+                            <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
+                          </svg>
+                          {server.isRemote ? 'Remove Connection' : 'Delete Server'}
+                        </button>
+                      </div>
                     )}
-                    {sidebarCollapsed && <span className="sidebar-tooltip">{server.name}</span>}
-                  </button>
+                  </div>
                 ))}
               </div>
             </div>
@@ -452,78 +511,6 @@ export const Sidebar: React.FC = () => {
           </button>
         </div>
       </aside>
-
-      {/* Options Dropdown Menu */}
-      {contextMenu && (
-        <div
-          style={{
-            position: 'fixed',
-            top: `${contextMenu.y}px`,
-            left: `${contextMenu.x}px`,
-            zIndex: 1000,
-          }}
-          className="w-48 rounded-lg border border-dark-800/40 bg-dark-950/85 backdrop-blur-md p-1.5 shadow-xl animate-scale-in"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="px-2.5 py-1 text-[9px] font-bold text-dark-500 uppercase tracking-widest border-b border-dark-800/40 mb-1.5 truncate">
-            {contextMenu.server.name}
-          </div>
-
-          {contextMenu.server.status === 'running' || contextMenu.server.status === 'online' ? (
-            <button
-              onClick={() => {
-                handleStopServer(contextMenu.server.id);
-                setContextMenu(null);
-              }}
-              disabled={contextMenu.server.status === 'stopping' || contextMenu.server.status === 'starting'}
-              className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-error-400 hover:text-error-300 hover:bg-error-500/10 rounded transition-all duration-150 active:scale-95 disabled:opacity-50"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-error-500 animate-pulse" />
-              Stop Server
-            </button>
-          ) : (
-            <button
-              onClick={() => {
-                handleStartServer(contextMenu.server.id);
-                setContextMenu(null);
-              }}
-              disabled={contextMenu.server.status === 'starting' || contextMenu.server.status === 'stopping' || contextMenu.server.status === 'updating' || contextMenu.server.status === 'restarting'}
-              className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-success-400 hover:text-success-300 hover:bg-success-500/10 rounded transition-all duration-150 active:scale-95 disabled:opacity-50"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-success-500" />
-              Start Server
-            </button>
-          )}
-
-          <button
-            onClick={() => {
-              handleCloneServerPrompt(contextMenu.server);
-              setContextMenu(null);
-            }}
-            className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-primary-400 hover:text-primary-300 hover:bg-primary-500/10 rounded transition-all duration-150 active:scale-95"
-          >
-            <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 text-primary-400">
-              <path d="M7 9a2 2 0 012-2h6a2 2 0 012 2v6a2 2 0 01-2 2H9a2 2 0 01-2-2V9z" />
-              <path d="M5 3a2 2 0 00-2 2v6a2 2 0 002 2V5h8a2 2 0 00-2-2H5z" />
-            </svg>
-            Clone Server
-          </button>
-
-          <button
-            onClick={() => {
-              setServerToDelete(contextMenu.server);
-              setIsDeleteModalOpen(true);
-              setContextMenu(null);
-            }}
-            className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-error-400 hover:text-error-300 hover:bg-error-500/10 rounded transition-all duration-150 active:scale-95"
-          >
-            <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 text-error-400">
-              <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
-            </svg>
-            {contextMenu.server.isRemote ? 'Remove Connection' : 'Delete Server'}
-          </button>
-        </div>
-      )}
 
       {/* Delete Confirmation Modal */}
       {isDeleteModalOpen && serverToDelete && (

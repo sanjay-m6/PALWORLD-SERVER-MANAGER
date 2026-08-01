@@ -7,6 +7,16 @@ import { RunningPal } from '../ui/RunningPal';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { PerformanceChart } from '../ui/PerformanceChart';
 
+// Pre-defined stagger-delay classes for the server grid entrance animation.
+// Bounded/literal (not template-interpolated) so Tailwind's JIT scanner can find them at build time.
+const CARD_STAGGER_DELAY_CLASSES = [
+  '[animation-delay:400ms]', '[animation-delay:475ms]', '[animation-delay:550ms]', '[animation-delay:625ms]',
+  '[animation-delay:700ms]', '[animation-delay:775ms]', '[animation-delay:850ms]', '[animation-delay:925ms]',
+  '[animation-delay:1000ms]', '[animation-delay:1075ms]', '[animation-delay:1150ms]', '[animation-delay:1225ms]',
+  '[animation-delay:1300ms]', '[animation-delay:1375ms]', '[animation-delay:1450ms]', '[animation-delay:1525ms]',
+  '[animation-delay:1600ms]', '[animation-delay:1675ms]', '[animation-delay:1750ms]', '[animation-delay:1825ms]',
+];
+
 // Custom SVGs for stats & actions
 const ServerStackIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 text-cyan-400">
@@ -732,7 +742,7 @@ export const Dashboard: React.FC = () => {
       <SponsorBanner />
 
       {/* Global Toolbar Control Panel */}
-      <div className="glass-card p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-dark-900/25 border-l-4 border-l-primary-500 shadow-md animate-slide-in" style={{ animationDelay: '50ms' }}>
+      <div className="glass-card p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-dark-900/25 border-l-4 border-l-primary-500 shadow-md animate-slide-in [animation-delay:50ms]">
         <div>
           <h3 className="text-xs font-bold text-dark-200 uppercase tracking-wider flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-primary-500 animate-pulse" />
@@ -765,7 +775,7 @@ export const Dashboard: React.FC = () => {
       {/* Quick Stats Panel */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {/* Total Servers */}
-        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in" style={{ animationDelay: '100ms' }}>
+        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in [animation-delay:100ms]">
           <div>
             <div className="text-[10px] font-bold text-dark-400 uppercase tracking-wider">
               {t('dashboard.totalServers')}
@@ -780,7 +790,7 @@ export const Dashboard: React.FC = () => {
         </div>
 
         {/* Active Servers */}
-        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in" style={{ animationDelay: '175ms' }}>
+        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in [animation-delay:175ms]">
           <div>
             <div className="text-[10px] font-bold text-dark-400 uppercase tracking-wider">
               {t('dashboard.activeServers')}
@@ -795,7 +805,7 @@ export const Dashboard: React.FC = () => {
         </div>
 
         {/* Global CPU Usage */}
-        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in" style={{ animationDelay: '250ms' }}>
+        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in [animation-delay:250ms]">
           <div>
             <div className="text-[10px] font-bold text-dark-400 uppercase tracking-wider">
               {t('dashboard.cpuUsage')}
@@ -810,7 +820,7 @@ export const Dashboard: React.FC = () => {
         </div>
 
         {/* System RAM Load */}
-        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in" style={{ animationDelay: '325ms' }}>
+        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in [animation-delay:325ms]">
           <div>
             <div className="text-[10px] font-bold text-dark-400 uppercase tracking-wider">
               {t('dashboard.ramUsage')}
@@ -834,7 +844,7 @@ export const Dashboard: React.FC = () => {
 
       {/* System Live Performance Charts */}
       {systemInfo && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-slide-in" style={{ animationDelay: '350ms' }}>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-slide-in [animation-delay:350ms]">
           <PerformanceChart
             data={cpuHistory}
             label="System CPU Load"
@@ -894,8 +904,7 @@ export const Dashboard: React.FC = () => {
                 onClick={() => openServerDetail(server.id)}
                 className={`glass-card server-card-hover p-5 flex flex-col justify-between border relative overflow-hidden cursor-pointer hover:shadow-xl active:scale-[0.99] animate-slide-in ${
                   isActive ? 'border-primary-500/35 bg-primary-950/5 hover:border-primary-500/60' : 'border-dark-800 bg-dark-900/10 hover:border-dark-700'
-                }`}
-                style={{ animationDelay: `${(index * 75) + 400}ms` }}
+                } ${CARD_STAGGER_DELAY_CLASSES[Math.min(index, CARD_STAGGER_DELAY_CLASSES.length - 1)]}`}
               >
                 {/* Active server decorative accent */}
                 {isActive && <div className="active-pulse-glowing-glow" />}
@@ -998,12 +1007,12 @@ export const Dashboard: React.FC = () => {
                           <span className="font-semibold">CPU Overhead</span>
                           <span className="font-bold text-primary-400">{(stats.cpuUsage || 0).toFixed(1)}%</span>
                         </div>
-                        <div className="h-1.5 bg-dark-900 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-primary-500 rounded-full transition-all duration-500"
-                            style={{ width: `${Math.min(stats.cpuUsage || 0, 100)}%` }}
-                          />
-                        </div>
+                        <progress
+                          className="pw-progress pw-progress-solid-primary"
+                          value={Math.min(stats.cpuUsage || 0, 100)}
+                          max={100}
+                          aria-label="CPU overhead"
+                        />
                       </div>
 
                       {/* RAM Bar */}
@@ -1012,12 +1021,12 @@ export const Dashboard: React.FC = () => {
                           <span className="font-semibold">RAM Allocation</span>
                           <span className="font-bold text-warning-400">{stats.memoryMb || 0} MB</span>
                         </div>
-                        <div className="h-1.5 bg-dark-900 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-warning-500 rounded-full transition-all duration-500"
-                            style={{ width: `${Math.min(((stats.memoryMb || 0) / 10240) * 100, 100)}%` }}
-                          />
-                        </div>
+                        <progress
+                          className="pw-progress pw-progress-solid-warning"
+                          value={Math.min(((stats.memoryMb || 0) / 10240) * 100, 100)}
+                          max={100}
+                          aria-label="RAM allocation"
+                        />
                       </div>
                     </div>
                   )}
@@ -1055,12 +1064,12 @@ export const Dashboard: React.FC = () => {
                         <span className="text-primary-400 font-bold capitalize animate-pulse">{installState.status}</span>
                         <span className="text-dark-300 font-mono font-bold">{installState.progress?.toFixed(1)}%</span>
                       </div>
-                      <div className="w-full bg-dark-950 border border-dark-800 rounded-full h-1.5 overflow-hidden">
-                        <div
-                          className="bg-gradient-to-r from-primary-500 to-cyan-400 h-full rounded-full transition-all duration-300"
-                          style={{ width: `${installState.progress || 0}%` }}
-                        />
-                      </div>
+                      <progress
+                        className="pw-progress pw-progress-bordered pw-progress-950"
+                        value={installState.progress || 0}
+                        max={100}
+                        aria-label="Installation progress"
+                      />
                       <div className="flex justify-between items-center text-[8px] text-dark-500 font-mono">
                         {installState.speed > 0 ? (
                           <span>{formatBytes(installState.speed)}/s</span>

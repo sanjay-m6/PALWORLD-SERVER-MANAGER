@@ -115,62 +115,43 @@ pub fn set_startup_enabled(enabled: bool) -> Result<(), String> {
     }
 }
 
-/// Auto-start servers that have autoStart flag on app launch
+/// Auto-start servers flagged auto_start=1 that are currently stopped. Called once at
+/// app launch (see lib.rs setup()) -- this is the only place "Auto-Start Server" has
+/// any effect; it does not participate in crash recovery or post-update restarts,
+/// which are separate, independently-configured mechanisms.
+///
+/// Goes through the same start() orchestrator as every other way of starting a
+/// server, instead of calling ProcessManager directly -- so an auto-started server
+/// gets its config rewritten, firewall configured, and log watcher attached exactly
+/// like a manually-started one, rather than a stripped-down subset of that.
 #[tauri::command]
 pub async fn auto_start_servers(
     state: State<'_, AppState>,
 ) -> Result<u32, String> {
-    let servers_to_start: Vec<(i64, String, String, u16, u16, u16, String)> = {
+    let server_ids: Vec<i64> = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let conn = db.get_connection()?;
-        
+
         let mut stmt = conn.prepare(
-            "SELECT id, install_path, startup_args, game_port, query_port, rcon_port, admin_password FROM servers WHERE auto_start = 1 AND status = 'stopped'"
+            "SELECT id FROM servers WHERE auto_start = 1 AND status = 'stopped' AND is_remote = 0"
         ).map_err(|e| format!("Query failed: {}", e))?;
 
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2).unwrap_or_default(),
-                row.get::<_, u16>(3).unwrap_or(8211),
-                row.get::<_, u16>(4).unwrap_or(27015),
-                row.get::<_, u16>(5).unwrap_or(25575),
-                row.get::<_, String>(6).unwrap_or_default(),
-            ))
-        }).map_err(|e| format!("Query failed: {}", e))?;
+        let rows = stmt.query_map([], |row| row.get::<_, i64>(0))
+            .map_err(|e| format!("Query failed: {}", e))?;
 
         rows.filter_map(|r| r.ok()).collect()
     };
 
     let mut started = 0u32;
-    for (server_id, install_path, startup_args, game_port, query_port, rcon_port, admin_password) in servers_to_start {
-        // Update status to starting
-        if let Ok(db) = state.db.lock() {
-            let _ = db.update_server_status(server_id, "starting");
-        }
-        
-        match state.process_manager.start_server(
-            server_id,
-            &install_path,
-            &startup_args,
-            game_port,
-            query_port,
-            rcon_port,
-            &admin_password,
-        ) {
-            Ok(_) => {
+    let app_handle = state.app_handle.clone();
+    for server_id in server_ids {
+        match state.lifecycle.start(&app_handle, &state, server_id).await {
+            Ok(()) => {
                 started += 1;
                 log::info!("[STARTUP] Auto-started server ID {}", server_id);
-                if let Ok(db) = state.db.lock() {
-                    let _ = db.update_server_status(server_id, "running");
-                }
             }
             Err(e) => {
                 log::error!("[STARTUP] Failed to auto-start server ID {}: {}", server_id, e);
-                if let Ok(db) = state.db.lock() {
-                    let _ = db.update_server_status(server_id, "stopped");
-                }
             }
         }
     }

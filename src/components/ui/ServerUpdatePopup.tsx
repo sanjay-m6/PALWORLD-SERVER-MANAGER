@@ -92,7 +92,7 @@ export const ServerUpdatePopup: React.FC = () => {
                 <div className="flex items-start gap-4 mb-5">
                   {/* Update Icon */}
                   <div className="flex-shrink-0 w-12 h-12 rounded-xl bg-warning-500/10 border border-warning-500/25 flex items-center justify-center">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6 text-warning-400 animate-bounce" style={{ animationDuration: '2s' }}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6 text-warning-400 animate-bounce anim-duration-2s">
                       <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
                       <polyline points="7 10 12 15 17 10" />
                       <line x1="12" y1="15" x2="12" y2="3" />

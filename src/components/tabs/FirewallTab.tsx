@@ -39,7 +39,13 @@ export const FirewallTab: React.FC<{ serverId: number }> = ({ serverId }) => {
         restApiPort: restAvailable,
       });
 
-      const fw = await tauriCommands.checkFirewallStatus(server.name);
+      const fw = await tauriCommands.checkFirewallStatus(
+        server.name,
+        server.ports.gamePort,
+        server.ports.queryPort || 27015,
+        server.ports.rconPort,
+        server.ports.restApiPort
+      );
       setFirewallStatus(fw);
     } catch (e) {
       console.error('Failed to check port availability or firewall rules:', e);

@@ -22,9 +22,10 @@ Cargo.lock
 
 # Tauri V2
 /src-tauri/gen/
+/src-tauri/app.lock
 
 # Editor / System files
-.vscode/*
+.vscode
 !.vscode/extensions.json
 .idea/
 *.suo

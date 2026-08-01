@@ -1,7 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Heart, X } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { invoke } from '@tauri-apps/api/core';
+
+// Matches the transition duration of .donation-dialog in globals.css —
+// keeps the dialog mounted long enough to play the fade/scale-out before unmounting.
+const CLOSE_ANIMATION_MS = 300;
 
 const KofiIcon = () => (
   <svg viewBox="0 0 24 24" fill="currentColor" className="w-[15px] h-[15px] flex-shrink-0 mr-1.5">
@@ -30,6 +33,8 @@ interface SupportLink {
 
 export const DonationAlert: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+  const closeTimeoutRef = useRef<number | null>(null);
 
   const SUPPORT_LINKS: SupportLink[] = [
     { 
@@ -83,10 +88,36 @@ export const DonationAlert: React.FC = () => {
     return () => clearInterval(intervalId);
   }, []);
 
+  // Mount immediately when opened, then flip to visible a frame later so the
+  // browser registers the initial (invisible) state before transitioning — a plain
+  // CSS-transition replacement for framer-motion's mount animation.
+  useEffect(() => {
+    if (isOpen) {
+      const raf = requestAnimationFrame(() => setIsVisible(true));
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimeoutRef.current !== null) {
+        window.clearTimeout(closeTimeoutRef.current);
+      }
+    };
+  }, []);
+
   const handleClose = () => {
-    setIsOpen(false);
     // Reset the 3-hour timer in localStorage
     localStorage.setItem('lastDonationAlertTime', Date.now().toString());
+    // Trigger the fade/scale-out transition, then unmount once it finishes.
+    setIsVisible(false);
+    if (closeTimeoutRef.current !== null) {
+      window.clearTimeout(closeTimeoutRef.current);
+    }
+    closeTimeoutRef.current = window.setTimeout(() => {
+      setIsOpen(false);
+      closeTimeoutRef.current = null;
+    }, CLOSE_ANIMATION_MS);
   };
 
   const handleActionClick = async (link: SupportLink) => {
@@ -110,27 +141,22 @@ export const DonationAlert: React.FC = () => {
     return () => window.removeEventListener('test-donation-alert', triggerTestDonationAlert);
   }, []);
 
-  return (
-    <AnimatePresence>
-      {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-dark-950/80 backdrop-blur-md">
-          {/* Backdrop dismiss */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={handleClose}
-            className="absolute inset-0 cursor-default"
-          />
+  if (!isOpen) {
+    return null;
+  }
 
-          {/* Dialog Container */}
-          <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.95, opacity: 0 }}
-            transition={{ type: 'spring', duration: 0.5, bounce: 0.15 }}
-            className="relative w-full max-w-md bg-dark-900 border border-dark-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col items-center p-6 text-center z-10"
-          >
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-dark-950/80 backdrop-blur-md">
+      {/* Backdrop dismiss */}
+      <div
+        onClick={handleClose}
+        className={`donation-backdrop absolute inset-0 cursor-default ${isVisible ? 'is-visible' : ''}`}
+      />
+
+      {/* Dialog Container */}
+      <div
+        className={`donation-dialog relative w-full max-w-md bg-dark-900 border border-dark-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col items-center p-6 text-center z-10 ${isVisible ? 'is-visible' : ''}`}
+      >
             {/* Decorative Top Highlight */}
             <div className="absolute top-0 left-0 right-0 h-28 bg-gradient-to-b from-rose-500/10 to-transparent opacity-40 pointer-events-none" />
 
@@ -182,10 +208,8 @@ export const DonationAlert: React.FC = () => {
             >
               Remind Me Later
             </button>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+      </div>
+    </div>
   );
 };
 

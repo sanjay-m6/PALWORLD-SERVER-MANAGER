@@ -1158,7 +1158,7 @@ export const ModsTab: React.FC<{ serverId: number }> = ({ serverId }) => {
 
                   {/* File Editor Modal */}
                   {editingFilePath && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: 'rgba(0,0,0,0.7)' }}>
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70">
                       <div className="glass-card w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden border border-dark-700/50 shadow-2xl">
                         {/* Editor Header */}
                         <div className="flex items-center justify-between px-4 py-3 border-b border-dark-800/50 flex-shrink-0">
@@ -1205,9 +1205,8 @@ export const ModsTab: React.FC<{ serverId: number }> = ({ serverId }) => {
                             <textarea
                               value={editingFileContent}
                               onChange={(e) => setEditingFileContent(e.target.value)}
-                              className="w-full h-full resize-none bg-dark-950 text-dark-200 font-mono text-[11px] leading-relaxed p-4 outline-none border-none custom-scrollbar"
+                              className="w-full h-full resize-none bg-dark-950 text-dark-200 font-mono text-[11px] leading-relaxed p-4 outline-none border-none custom-scrollbar min-h-[400px] [tab-size:2]"
                               spellCheck={false}
-                              style={{ minHeight: '400px', tabSize: 2 }}
                             />
                           )}
                         </div>

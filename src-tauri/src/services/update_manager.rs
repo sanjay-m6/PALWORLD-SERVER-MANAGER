@@ -535,51 +535,22 @@ impl UpdateManager {
         }
 
         // 6. Graceful Server Shutdown
+        //
+        // The player countdown/save sequence above is this update flow's own thing
+        // (its own settings: skip-if-players-online, configurable countdown minutes).
+        // Actually stopping the process, though, goes through the same lifecycle
+        // orchestrator every other stop path uses -- force=true because the graceful
+        // warning/save was already handled manually just above; this just needs the
+        // mechanical "kill it, confirm it died, mark the stop as intentional so the
+        // crash monitor doesn't restart it out from under this update, clean up
+        // stragglers" part, instead of a third reimplementation of that.
         if is_running {
-            log_to_console("🔌 Stopping server process gracefully...");
-            
-            let mut shutdown_sent = false;
-            if rcon_enabled {
-                if let Some(rcon_state) = self.app_handle.try_state::<RconState>() {
-                    let rcon = &rcon_state.0;
-                    if let Ok(_) = rcon.send_command(server_id, "Shutdown 1 Server_updating_now").await {
-                        log_to_console("✓ RCON Shutdown command sent.");
-                        shutdown_sent = true;
-                    }
-                }
+            log_to_console("🔌 Stopping server process...");
+            match app_state.lifecycle.stop(&self.app_handle, &app_state, server_id, crate::services::process_manager::StopReason::UpdateRequired, true).await {
+                Ok(()) => log_to_console("✓ Server process exited successfully."),
+                Err(e) => log_to_console(&format!("⚠️ {}", e)),
             }
-            
-            if !shutdown_sent {
-                log_to_console("🔌 RCON shutdown unavailable. Force stopping server via process manager...");
-                let _ = app_state.process_manager.stop_server(server_id, crate::services::process_manager::StopReason::UpdateRequired);
-            }
-            
-            // Poll process manager to see if process exited
-            let mut wait_ticks = 30;
-            while wait_ticks > 0 && app_state.process_manager.is_server_running(server_id) {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                wait_ticks -= 1;
-            }
-            
-            if app_state.process_manager.is_server_running(server_id) {
-                log_to_console("⚠️ Server process did not exit in 30 seconds. Applying force termination.");
-                let _ = app_state.process_manager.stop_server(server_id, crate::services::process_manager::StopReason::UpdateRequired);
-                
-                // Kill any straggler processes matching the install path
-                let path_lower = install_path.to_lowercase();
-                let mut sys = app_state.sys.lock().unwrap();
-                sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-                for p in sys.processes().values() {
-                    let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
-                    let name = p.name().to_string_lossy().to_lowercase();
-                    if (name.contains("palserver") || exe_path.contains("palserver")) && exe_path.contains(&path_lower) {
-                        let _ = p.kill();
-                    }
-                }
-            } else {
-                log_to_console("✓ Server process exited successfully.");
-            }
-            
+
             // Set status to updating
             {
                 let db = app_state.db.lock().unwrap();
@@ -628,30 +599,23 @@ impl UpdateManager {
         let mut retries = 3;
         let mut update_completed = false;
         
-        let (steamcmd_exe, steamcmd_dir) = {
+        let custom_path: Option<String> = {
             let db = app_state.db.lock().unwrap();
-            if let Ok(Some(path)) = db.get_setting("steamcmd_path") {
-                if !path.trim().is_empty() {
-                    let exe = std::path::PathBuf::from(path);
-                    let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| app_state.steamcmd.get_steamcmd_dir());
-                    (exe, dir)
-                } else {
-                    (app_state.steamcmd.get_steamcmd_exe(), app_state.steamcmd.get_steamcmd_dir())
-                }
-            } else {
-                (app_state.steamcmd.get_steamcmd_exe(), app_state.steamcmd.get_steamcmd_dir())
-            }
+            db.get_setting("steamcmd_path").unwrap_or(None)
         };
+        let steamcmd_exe = app_state.steamcmd.resolve_configured_exe(custom_path.clone());
+        let steamcmd_dir = steamcmd_exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| app_state.steamcmd.get_steamcmd_dir());
 
         while retries > 0 && !update_completed {
             log_to_console(&format!("🔄 Launching SteamCMD update task (Branch: {}, Try {}/3)...", target_branch, 4 - retries));
-            
+
             match app_state.installation_manager.start_installation(
                 self.app_handle.clone(),
                 server_id,
                 target_branch.clone(),
                 steamcmd_dir.clone(),
                 steamcmd_exe.clone(),
+                custom_path.clone(),
             ) {
                 Ok(_) => {
                     log_to_console("✓ SteamCMD update started. Monitoring progress...");
@@ -777,93 +741,37 @@ impl UpdateManager {
         }
             
         // 10. Automatic Restart
+        //
+        // Goes through the same start() orchestrator every other start path uses --
+        // config rewrite, DB status, firewall, and log watcher are all handled there
+        // consistently instead of this flow maintaining its own subset of them. The
+        // RCON reconnect afterward is specific to this update flow's live console.
         if auto_update_restart && is_running {
             log::info!("[Server] Starting...");
             log_to_console("🚀 Initializing server startup...");
-            
-            let start_params = {
-                if let Ok(db) = app_state.db.lock() {
-                    if let Ok(conn) = db.get_connection() {
-                        conn.query_row(
-                            "SELECT install_path, startup_args, game_port, query_port, rcon_port, admin_password FROM servers WHERE id = ?1",
-                            [server_id],
-                            |row| Ok((
-                                row.get::<_, String>(0)?,
-                                row.get::<_, String>(1).unwrap_or_default(),
-                                row.get::<_, u16>(2).unwrap_or(8211),
-                                row.get::<_, u16>(3).unwrap_or(27015),
-                                row.get::<_, u16>(4).unwrap_or(25575),
-                                row.get::<_, String>(5).unwrap_or_default(),
-                            )),
-                        ).ok()
-                    } else { None }
-                } else { None }
-            };
-            
-            if let Some((install_path, startup_args, game_port, query_port, rcon_port, admin_password)) = start_params {
-                // Re-write the configuration to preserve all world settings
-                let (config, optimize_ram): (crate::models::PalworldConfig, bool) = {
-                    let db = app_state.db.lock().unwrap();
-                    let conn = db.get_connection().map_err(|e| anyhow::anyhow!(e))?;
-                    let (config_json, opt_ram) = conn.query_row(
-                        "SELECT config_json, optimize_ram FROM servers WHERE id = ?1",
-                        [server_id],
-                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1).unwrap_or(1) != 0)),
-                    )?;
-                    let parsed = serde_json::from_str(&config_json)?;
-                    (parsed, opt_ram)
-                };
-                crate::services::config_generator::ConfigGenerator::write_config(&install_path, &config, optimize_ram)
-                    .map_err(|e| anyhow::anyhow!(e))?;
-                
-                // Set DB status to starting
-                if let Ok(db) = app_state.db.lock() {
-                    let _ = db.update_server_status(server_id, "starting");
-                    let _ = db.update_server_last_started(server_id);
-                }
-                
-                // Spawn process
-                match app_state.process_manager.start_server(
-                    server_id,
-                    &install_path,
-                    &startup_args,
-                    game_port,
-                    query_port,
-                    rcon_port,
-                    &admin_password,
-                ) {
-                    Ok(_) => {
-                        log_to_console("✓ Server process spawned successfully.");
-                        if let Ok(db) = app_state.db.lock() {
-                            let _ = db.update_server_status(server_id, "running");
-                        }
-                        
-                        // Restart log watcher
-                        app_state.log_watcher.start_watching(server_id, &install_path);
-                        
-                        // Wait and reconnect RCON
-                        log_to_console("🔌 Reconnecting RCON monitor in 10 seconds...");
-                        tokio::time::sleep(Duration::from_secs(10)).await;
-                        
-                        if let Some(rcon_state) = self.app_handle.try_state::<RconState>() {
-                            let rcon = &rcon_state.0;
-                            match rcon.connect(server_id, &host, rcon_port, &admin_password).await {
-                                Ok(_) => {
-                                    log::info!("[RCON] Connected.");
-                                    log_to_console("✓ RCON monitoring reconnected successfully.");
-                                }
-                                Err(e) => {
-                                    log_to_console(&format!("⚠️ RCON reconnect failed: {}. Reconnection will be retried in the background.", e));
-                                }
+
+            match app_state.lifecycle.start(&self.app_handle, &app_state, server_id).await {
+                Ok(()) => {
+                    log_to_console("✓ Server process spawned successfully.");
+
+                    log_to_console("🔌 Reconnecting RCON monitor in 10 seconds...");
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+
+                    if let Some(rcon_state) = self.app_handle.try_state::<RconState>() {
+                        let rcon = &rcon_state.0;
+                        match rcon.connect(server_id, &host, rcon_port, &admin_password).await {
+                            Ok(_) => {
+                                log::info!("[RCON] Connected.");
+                                log_to_console("✓ RCON monitoring reconnected successfully.");
+                            }
+                            Err(e) => {
+                                log_to_console(&format!("⚠️ RCON reconnect failed: {}. Reconnection will be retried in the background.", e));
                             }
                         }
                     }
-                    Err(e) => {
-                        log_to_console(&format!("❌ Failed to restart server: {}", e));
-                        if let Ok(db) = app_state.db.lock() {
-                            let _ = db.update_server_status(server_id, "crashed");
-                        }
-                    }
+                }
+                Err(e) => {
+                    log_to_console(&format!("❌ Failed to restart server: {}", e));
                 }
             }
         } else {

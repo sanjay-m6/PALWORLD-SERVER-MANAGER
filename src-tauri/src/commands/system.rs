@@ -58,23 +58,11 @@ pub async fn get_local_ip() -> Result<String, String> {
 
 #[tauri::command]
 pub async fn check_steamcmd_installed(state: State<'_, AppState>) -> Result<bool, String> {
-    let has_custom = {
+    let custom_path: Option<String> = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        if let Ok(Some(path)) = db.get_setting("steamcmd_path") {
-            if !path.trim().is_empty() {
-                Some(std::path::PathBuf::from(path).exists())
-            } else {
-                None
-            }
-        } else {
-            None
-        }
+        db.get_setting("steamcmd_path").unwrap_or(None)
     };
-    if let Some(exists) = has_custom {
-        Ok(exists)
-    } else {
-        Ok(state.steamcmd.is_installed())
-    }
+    Ok(state.steamcmd.resolve_configured_exe(custom_path).exists())
 }
 
 #[tauri::command]
@@ -93,28 +81,47 @@ pub async fn detect_steamcmd(state: State<'_, AppState>) -> Result<Option<String
         }
     }
 
-    // 2. Check common Windows installation paths
-    let common_paths = vec![
-        "C:\\steamcmd\\steamcmd.exe",
-        "C:\\Program Files (x86)\\SteamCMD\\steamcmd.exe",
-        "C:\\Program Files\\SteamCMD\\steamcmd.exe",
+    // 2. Check common OS-specific installation paths
+    #[cfg(target_os = "windows")]
+    let common_paths: Vec<std::path::PathBuf> = vec![
+        "C:\\steamcmd\\steamcmd.exe".into(),
+        "C:\\Program Files (x86)\\SteamCMD\\steamcmd.exe".into(),
+        "C:\\Program Files\\SteamCMD\\steamcmd.exe".into(),
+    ];
+    #[cfg(not(target_os = "windows"))]
+    let common_paths: Vec<std::path::PathBuf> = vec![
+        "/usr/games/steamcmd".into(),   // Debian/Ubuntu package
+        "/usr/bin/steamcmd".into(),     // Various distro packages
+        "/usr/local/bin/steamcmd".into(),
+        "/opt/steamcmd/steamcmd.sh".into(),
     ];
 
-    for path in common_paths {
-        let p = std::path::Path::new(path);
+    for p in &common_paths {
         if p.exists() {
             return Ok(Some(p.to_string_lossy().to_string()));
         }
     }
 
-    // 3. Check user profile paths
-    if let Some(user_profile) = std::env::var_os("USERPROFILE") {
-        let profile_path = std::path::PathBuf::from(user_profile);
+    // 3. Check user profile / home directory paths
+    #[cfg(target_os = "windows")]
+    let user_dir = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
+    #[cfg(not(target_os = "windows"))]
+    let user_dir = std::env::var_os("HOME").map(std::path::PathBuf::from);
+
+    if let Some(profile_path) = user_dir {
+        #[cfg(target_os = "windows")]
         let user_common_paths = vec![
             profile_path.join("steamcmd").join("steamcmd.exe"),
             profile_path.join("Downloads").join("steamcmd").join("steamcmd.exe"),
             profile_path.join("Downloads").join("steamcmd.exe"),
             profile_path.join("AppData").join("Local").join("SteamCMD").join("steamcmd.exe"),
+        ];
+        #[cfg(not(target_os = "windows"))]
+        let user_common_paths = vec![
+            profile_path.join("steamcmd").join("steamcmd.sh"),
+            profile_path.join(".steam").join("steamcmd").join("steamcmd.sh"),
+            profile_path.join(".local").join("share").join("Steam").join("steamcmd").join("steamcmd.sh"),
+            profile_path.join("Downloads").join("steamcmd").join("steamcmd.sh"),
         ];
 
         for p in user_common_paths {
@@ -136,21 +143,7 @@ pub async fn detect_steamcmd(state: State<'_, AppState>) -> Result<Option<String
 #[tauri::command]
 pub async fn check_server_installed(install_path: String) -> Result<bool, String> {
     let base = std::path::PathBuf::from(&install_path);
-
-    // Check for the preferred console executable first
-    let shipping_exe = base
-        .join("Pal")
-        .join("Binaries")
-        .join("Win64")
-        .join("PalServer-Win64-Shipping-Cmd.exe");
-
-    if shipping_exe.exists() {
-        return Ok(true);
-    }
-
-    // Fallback: check for root PalServer.exe
-    let root_exe = base.join("PalServer.exe");
-    Ok(root_exe.exists())
+    Ok(crate::services::process_manager::resolve_server_executable(&base).is_some())
 }
 
 #[tauri::command]
@@ -2648,27 +2641,25 @@ pub async fn parse_existing_server_config(install_path: String) -> Result<Import
     use crate::services::ini_parser;
     use std::path::PathBuf;
 
+    use crate::services::process_manager::resolve_server_executable;
+
     let base = PathBuf::from(&install_path);
     let mut detected_path = base.clone();
     let mut exe_found = false;
 
     // 1. Check if the directory itself has the exe
-    let shipping_exe = detected_path.join("Pal").join("Binaries").join("Win64").join("PalServer-Win64-Shipping-Cmd.exe");
-    let root_exe = detected_path.join("PalServer.exe");
-    if shipping_exe.exists() || root_exe.exists() {
+    if resolve_server_executable(&detected_path).is_some() {
         exe_found = true;
     }
 
-    // 2. If not, scan immediate subdirectories for PalServer.exe (e.g. if pointing to a common folder)
+    // 2. If not, scan immediate subdirectories for it (e.g. if pointing to a common folder)
     if !exe_found {
         if let Ok(entries) = std::fs::read_dir(&base) {
             for entry in entries.flatten() {
                 if let Ok(file_type) = entry.file_type() {
                     if file_type.is_dir() {
                         let sub_dir = entry.path();
-                        let sub_exe = sub_dir.join("PalServer.exe");
-                        let sub_shipping = sub_dir.join("Pal").join("Binaries").join("Win64").join("PalServer-Win64-Shipping-Cmd.exe");
-                        if sub_exe.exists() || sub_shipping.exists() {
+                        if resolve_server_executable(&sub_dir).is_some() {
                             detected_path = sub_dir;
                             exe_found = true;
                             break;
@@ -2683,9 +2674,7 @@ pub async fn parse_existing_server_config(install_path: String) -> Result<Import
     if !exe_found {
         let mut current = base.clone();
         for _ in 0..4 {
-            let check_exe = current.join("PalServer.exe");
-            let check_shipping = current.join("Pal").join("Binaries").join("Win64").join("PalServer-Win64-Shipping-Cmd.exe");
-            if check_exe.exists() || check_shipping.exists() {
+            if resolve_server_executable(&current).is_some() {
                 detected_path = current;
                 exe_found = true;
                 break;
@@ -2699,7 +2688,7 @@ pub async fn parse_existing_server_config(install_path: String) -> Result<Import
     }
 
     if !exe_found {
-        return Err("The selected directory does not appear to contain a Palworld server installation (missing PalServer.exe).".to_string());
+        return Err("The selected directory does not appear to contain a Palworld server installation (no PalServer executable found).".to_string());
     }
 
     let install_path_str = detected_path.to_string_lossy().to_string();

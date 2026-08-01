@@ -1697,9 +1697,12 @@ const OverviewTab: React.FC<{
                 </div>
               </div>
 
-              {/* Config Controls Row (Hidden when installing) */}
-              {!installState.isInstalling && (
-                <div className="flex flex-wrap items-center justify-between gap-4">
+              {/* Config Controls Row -- always reachable, even mid-install/update, so
+                  settings like Auto-Start/Auto-Restart can be changed exactly when
+                  they matter most (e.g. to prevent an unwanted restart after this
+                  update finishes). Individual action buttons below still disable
+                  themselves appropriately while an install is in progress. */}
+              <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-6">
                     <div className="flex items-center gap-3">
                       <label className="text-xs text-dark-400 font-bold uppercase tracking-wider">Beta Branch:</label>
@@ -2073,8 +2076,7 @@ const OverviewTab: React.FC<{
                       </div>
                     </div>
                   )}
-                </div>
-              )}
+              </div>
 
               {/* Active Installation Dashboard */}
               {forceShowInstallDashboard && (

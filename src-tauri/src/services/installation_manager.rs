@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, Duration};
 use serde::{Serialize, Deserialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use anyhow::{Result, Context};
 use std::path::{Path, PathBuf};
 // Removed unused imports
@@ -250,6 +250,7 @@ impl InstallationManager {
         branch: String,
         steamcmd_dir: PathBuf,
         steamcmd_exe: PathBuf,
+        steamcmd_custom_path: Option<String>,
     ) -> Result<()> {
         let mut active = self.active_installs.lock().unwrap();
         if active.contains_key(&server_id) {
@@ -308,6 +309,7 @@ impl InstallationManager {
                 branch,
                 steamcmd_dir,
                 steamcmd_exe,
+                steamcmd_custom_path,
                 state.clone(),
                 cancel_rx,
             ).await;
@@ -381,10 +383,49 @@ impl InstallationManager {
         branch: String,
         steamcmd_dir: PathBuf,
         steamcmd_exe: PathBuf,
+        steamcmd_custom_path: Option<String>,
         state: Arc<Mutex<InstallState>>,
         mut cancel_rx: oneshot::Receiver<()>,
     ) -> Result<()> {
         log::info!("[INSTALL] Running installation loop for server ID {}", server_id);
+
+        // Guarded SteamCMD resolution -- the single check every install path goes through.
+        // A configured custom path is used as-is (and never silently overridden); otherwise
+        // an existing default-location install is used as-is; only when neither applies do
+        // we automatically download SteamCMD, narrated through the same progress UI as the
+        // rest of this install.
+        if !steamcmd_exe.exists() {
+            let _ = app_handle.emit("install-log", InstallLogPayload {
+                server_id,
+                line: "⬇️ SteamCMD not found. Resolving installation before proceeding...\n".to_string(),
+            });
+
+            let resolved = if let Some(state_ext) = app_handle.try_state::<crate::AppState>() {
+                {
+                    let mut st = state.lock().unwrap();
+                    st.status = "Preparing SteamCMD...".to_string();
+                }
+                let _ = app_handle.emit("install-tick", state.lock().unwrap().clone());
+
+                state_ext.steamcmd.ensure_available(steamcmd_custom_path.clone()).await
+            } else {
+                Err(anyhow::anyhow!("Application state unavailable while resolving SteamCMD"))
+            };
+
+            match resolved {
+                Ok(_) => {
+                    let _ = app_handle.emit("install-log", InstallLogPayload {
+                        server_id,
+                        line: "✓ SteamCMD is ready.\n".to_string(),
+                    });
+                }
+                Err(e) => {
+                    return Err(e);
+                }
+            }
+        }
+
+        let steamcmd_dir = steamcmd_exe.parent().map(|p| p.to_path_buf()).unwrap_or(steamcmd_dir);
 
         let retries = 3;
         let mut try_count = 1;
@@ -428,15 +469,35 @@ impl InstallationManager {
                 
                 // Output channel streams lines
                 let (log_tx, mut log_rx) = tokio::sync::mpsc::channel::<String>(100);
-                let log_tx_file = log_tx.clone();
 
-                // Spawn async reader task for stdout to drain it (prevent blocking)
+                // Spawn async reader task for stdout -- this is where SteamCMD's live
+                // progress lines ("Update state (...)", "Connecting to Steam", etc.)
+                // actually come through in real time. This used to just drain and
+                // discard stdout, relying instead on tailing SteamCMD's own
+                // console_log.txt for progress -- but that file isn't reliably flushed
+                // incrementally, so the UI sat frozen at "Preparing" for the whole
+                // install and then jumped straight to "done" the moment the process
+                // exited. Reading stdout directly is the same proven approach already
+                // used by steamcmd.rs's install_palworld_server.
                 tokio::spawn(async move {
                     use tokio::io::AsyncReadExt;
                     let mut reader = stdout;
-                    let mut buf = [0u8; 4096];
+                    let mut buf = [0u8; 1024];
+                    let mut accumulated = Vec::new();
+
                     while let Ok(n) = reader.read(&mut buf).await {
                         if n == 0 { break; }
+                        for &byte in &buf[..n] {
+                            if byte == b'\n' || byte == b'\r' {
+                                if !accumulated.is_empty() {
+                                    let line = String::from_utf8_lossy(&accumulated).into_owned();
+                                    let _ = log_tx.send(line).await;
+                                    accumulated.clear();
+                                }
+                            } else {
+                                accumulated.push(byte);
+                            }
+                        }
                     }
                 });
 
@@ -447,61 +508,6 @@ impl InstallationManager {
                     let mut buf = [0u8; 4096];
                     while let Ok(n) = reader.read(&mut buf).await {
                         if n == 0 { break; }
-                    }
-                });
-
-                // Spawn async reader task for console_log.txt
-                let log_file_path_clone = log_file_path.clone();
-                tokio::spawn(async move {
-                    use tokio::io::AsyncReadExt;
-                    
-                    // Wait for the log file to be created by SteamCMD
-                    let mut file = None;
-                    for _ in 0..100 { // try for 10 seconds
-                        if log_file_path_clone.exists() {
-                            if let Ok(f) = tokio::fs::File::open(&log_file_path_clone).await {
-                                file = Some(f);
-                                break;
-                            }
-                        }
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    }
-
-                    let mut file = match file {
-                        Some(f) => f,
-                        None => {
-                            log::error!("[INSTALL] Failed to open SteamCMD console_log.txt after 10 seconds");
-                            return;
-                        }
-                    };
-
-                    let mut accumulated = Vec::new();
-                    let mut buf = [0u8; 1024];
-
-                    loop {
-                        match file.read(&mut buf).await {
-                            Ok(0) => {
-                                // EOF reached, wait a bit for new writes
-                                tokio::time::sleep(Duration::from_millis(100)).await;
-                            }
-                            Ok(n) => {
-                                for &byte in &buf[..n] {
-                                    if byte == b'\n' || byte == b'\r' {
-                                        if !accumulated.is_empty() {
-                                            let line = String::from_utf8_lossy(&accumulated).into_owned();
-                                            let _ = log_tx_file.send(line).await;
-                                            accumulated.clear();
-                                        }
-                                    } else {
-                                        accumulated.push(byte);
-                                    }
-                                }
-                            }
-                            Err(e) => {
-                                log::error!("[INSTALL] Error reading console_log.txt: {}", e);
-                                break;
-                            }
-                        }
                     }
                 });
 
