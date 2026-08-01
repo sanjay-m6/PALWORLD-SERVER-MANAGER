@@ -14,6 +14,7 @@ use services::scheduler::SchedulerService;
 use services::steamcmd::SteamCmdService;
 use services::installation_manager::InstallationManager;
 use services::update_manager::UpdateManager;
+use services::server_lifecycle::ServerLifecycleService;
 use std::sync::{Arc, Mutex};
 use sysinfo::System;
 use tauri::Manager;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub installation_manager: Arc<InstallationManager>,
     pub update_manager: Arc<UpdateManager>,
     pub discord_bot: Arc<crate::services::discord_bot::DiscordBotService>,
+    pub lifecycle: ServerLifecycleService,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -36,7 +38,6 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -213,6 +214,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                 installation_manager,
                 update_manager,
                 discord_bot,
+                lifecycle: ServerLifecycleService::new(),
             });
 
             app.manage(RconState(rcon_service));
@@ -237,6 +239,25 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                     log::info!("[STARTUP] Restoring log watcher for running server ID {}", server_id);
                     state.log_watcher.start_watching(server_id, &install_path);
                 }
+            }
+
+            // Auto-start servers flagged auto_start=1 that are currently stopped. This
+            // is the only place that setting has any effect -- crash recovery and
+            // post-update restarts are separate, independently-configured mechanisms.
+            // Skipped in safe mode along with the other background/automatic behavior.
+            if !safe_mode {
+                let app_handle_for_autostart = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(state) = app_handle_for_autostart.try_state::<AppState>() {
+                        match commands::startup::auto_start_servers(state).await {
+                            Ok(count) if count > 0 => {
+                                log::info!("[STARTUP] Auto-started {} server(s)", count);
+                            }
+                            Ok(_) => {}
+                            Err(e) => log::error!("[STARTUP] Auto-start pass failed: {}", e),
+                        }
+                    }
+                });
             }
 
             // Start background services

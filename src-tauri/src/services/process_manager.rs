@@ -6,11 +6,80 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
+
+/// Resolves the server executable to launch for a given install directory.
+///
+/// Windows: prefers the console "shipping cmd" build, falls back to the root
+/// PalServer.exe.
+///
+/// Linux/macOS: resolves directly to the native binary
+/// (`Pal/Binaries/Linux/PalServer-Linux-Shipping`) rather than the shipped
+/// `PalServer.sh` wrapper. `PalServer.sh`'s last line runs that binary as a plain
+/// child process -- it does NOT `exec` it -- so a PID captured from spawning the
+/// script is the shell's PID, not the game server's. Sending SIGTERM/SIGKILL to that
+/// PID only kills the shell; the real server process is orphaned, gets reparented to
+/// init, and keeps running invisibly, holding its ports forever. Confirmed directly
+/// against a real install: killing the wrapper's PID left the actual server running
+/// with PPID 1 seconds later. `ensure_linux_native_libs_ready` below replicates the
+/// wrapper's one-time setup steps (steamclient.so copy + chmod) so we can launch the
+/// real binary ourselves and get a PID that actually refers to it.
+pub fn resolve_server_executable(install_path: &Path) -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let shipping_exe = install_path.join("Pal").join("Binaries").join("Win64").join("PalServer-Win64-Shipping-Cmd.exe");
+        if shipping_exe.exists() {
+            return Some(shipping_exe);
+        }
+        let root_exe = install_path.join("PalServer.exe");
+        if root_exe.exists() {
+            return Some(root_exe);
+        }
+        None
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let native = install_path.join("Pal").join("Binaries").join("Linux").join("PalServer-Linux-Shipping");
+        if native.exists() {
+            return Some(native);
+        }
+        None
+    }
+}
+
+/// Replicates the one-time native-library setup `PalServer.sh` normally performs
+/// before running the real binary: copying `linux64/steamclient.so` into
+/// `Pal/Binaries/Linux/` if it isn't already there, and ensuring the binary is
+/// executable. Needed because we launch the native binary directly instead of going
+/// through that wrapper script (see `resolve_server_executable`), so nothing else
+/// performs this setup for us.
+#[cfg(not(target_os = "windows"))]
+fn ensure_linux_native_libs_ready(install_path: &Path) {
+    let binaries_dir = install_path.join("Pal").join("Binaries").join("Linux");
+    let dest = binaries_dir.join("steamclient.so");
+    if !dest.exists() {
+        let source = install_path.join("linux64").join("steamclient.so");
+        if source.exists() {
+            if let Err(e) = std::fs::copy(&source, &dest) {
+                log::warn!("[PROCESS] Failed to stage steamclient.so for native Linux server: {}", e);
+            }
+        }
+    }
+
+    let binary = binaries_dir.join("PalServer-Linux-Shipping");
+    if let Ok(metadata) = std::fs::metadata(&binary) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = metadata.permissions();
+        if perms.mode() & 0o111 != 0o111 {
+            perms.set_mode(perms.mode() | 0o755);
+            let _ = std::fs::set_permissions(&binary, perms);
+        }
+    }
+}
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -106,24 +175,17 @@ impl ProcessManager {
             }
         }
 
-        let shipping_exe = PathBuf::from(install_path)
-            .join("Pal")
-            .join("Binaries")
-            .join("Win64")
-            .join("PalServer-Win64-Shipping-Cmd.exe");
-
-        let server_exe = if shipping_exe.exists() {
-            shipping_exe
-        } else {
-            PathBuf::from(install_path).join("PalServer.exe")
-        };
-
-        if !server_exe.exists() {
-            anyhow::bail!(
-                "PalServer executable not found at: {}",
-                server_exe.display()
-            );
-        }
+        let server_exe = resolve_server_executable(Path::new(install_path)).ok_or_else(|| {
+            #[cfg(target_os = "windows")]
+            let hint = "PalServer.exe (or Pal/Binaries/Win64/PalServer-Win64-Shipping-Cmd.exe)";
+            #[cfg(not(target_os = "windows"))]
+            let hint = "Pal/Binaries/Linux/PalServer-Linux-Shipping";
+            anyhow::anyhow!(
+                "PalServer executable not found in {} (expected {})",
+                install_path,
+                hint
+            )
+        })?;
 
         let optimize_ram = {
             if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
@@ -270,8 +332,16 @@ impl ProcessManager {
 
         #[cfg(not(target_os = "windows"))]
         let pid = {
+            ensure_linux_native_libs_ready(Path::new(&install_path));
+
+            // "Pal" is a required positional project-name argument -- PalServer.sh
+            // passes it as the first arg before "$@" when invoking the real binary.
+            let mut native_args: Vec<String> = vec!["Pal".to_string()];
+            native_args.extend(args.iter().cloned());
+
+            let console_log_path = log_dir.join("console.log");
             let mut cmd = Command::new(&server_exe);
-            cmd.args(&args)
+            cmd.args(&native_args)
                 .current_dir(&install_path);
 
             if let Ok(f) = std::fs::File::create(&console_log_path) {
@@ -281,8 +351,21 @@ impl ProcessManager {
                 }
             }
 
-            let child = cmd.spawn().context("Failed to spawn PalServer executable")?;
-            child.id()
+            let mut child = cmd.spawn().context("Failed to spawn PalServer executable")?;
+            let pid = child.id();
+
+            // We launch the native binary directly (not the PalServer.sh wrapper), so
+            // its PID genuinely refers to the real server process -- but nothing reaps
+            // it when it exits unless we explicitly wait() on it. Without this, an
+            // exited process stays a zombie indefinitely (we never call wait()
+            // elsewhere), and a zombie's PID still passes `kill(pid, 0)`, so
+            // is_process_alive would report a long-dead server as running forever,
+            // breaking both stop-confirmation and crash detection.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+
+            pid
         };
 
         log::info!("[PROCESS] PalServer started with PID {} for server {}", pid, server_id);
@@ -675,54 +758,17 @@ impl ProcessManager {
                                 log::info!("[PROCESS] Auto-restart active. Initializing recovery for server {} ({}) in 5 seconds...", server_id, server_name);
                                 tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 
-                                // Fetch settings to restart
-                                let server_info = {
-                                    if let Ok(db) = state.db.lock() {
-                                        if let Ok(conn) = db.get_connection() {
-                                            conn.query_row(
-                                                "SELECT install_path, startup_args, game_port, query_port, rcon_port, admin_password FROM servers WHERE id = ?1",
-                                                [server_id],
-                                                |row| Ok((
-                                                    row.get::<_, String>(0)?,
-                                                    row.get::<_, String>(1).unwrap_or_default(),
-                                                    row.get::<_, u16>(2).unwrap_or(8211),
-                                                    row.get::<_, u16>(3).unwrap_or(27015),
-                                                    row.get::<_, u16>(4).unwrap_or(25575),
-                                                    row.get::<_, String>(5).unwrap_or_default(),
-                                                ))
-                                            ).ok()
-                                        } else { None }
-                                    } else { None }
-                                };
-
-                                if let Some((install_path, startup_args, game_port, query_port, rcon_port, admin_password)) = server_info {
-                                    log::info!("[PROCESS] Triggering auto-restart spawn for server {}...", server_id);
-                                    if let Ok(db) = state.db.lock() {
-                                        let _ = db.update_server_status(server_id, "starting");
-                                        let _ = db.update_server_last_started(server_id);
+                                log::info!("[PROCESS] Triggering auto-restart spawn for server {}...", server_id);
+                                // Goes through the same start() orchestrator every other start
+                                // path uses, so a crash-recovery restart gets its config
+                                // rewritten, firewall configured, and log watcher attached
+                                // exactly like any other start -- not a stripped-down subset.
+                                match state.lifecycle.start(&app_handle_clone, &state, server_id).await {
+                                    Ok(()) => {
+                                        log::info!("[PROCESS] Auto-restart successful for server {}", server_id);
                                     }
-
-                                    match state.process_manager.start_server(
-                                        server_id,
-                                        &install_path,
-                                        &startup_args,
-                                        game_port,
-                                        query_port,
-                                        rcon_port,
-                                        &admin_password,
-                                    ) {
-                                        Ok(_) => {
-                                            log::info!("[PROCESS] Auto-restart successful for server {}", server_id);
-                                            if let Ok(db) = state.db.lock() {
-                                                let _ = db.update_server_status(server_id, "running");
-                                            }
-                                        }
-                                        Err(e) => {
-                                            log::error!("[PROCESS] Auto-restart failed to spawn for server {}: {}", server_id, e);
-                                            if let Ok(db) = state.db.lock() {
-                                                let _ = db.update_server_status(server_id, "crashed");
-                                            }
-                                        }
+                                    Err(e) => {
+                                        log::error!("[PROCESS] Auto-restart failed to spawn for server {}: {}", server_id, e);
                                     }
                                 }
                             }
@@ -754,5 +800,70 @@ fn is_app_elevated() -> bool {
         .stderr(std::process::Stdio::null())
         .output();
     output.map(|o| o.status.success()).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod resolve_server_executable_tests {
+    use super::*;
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn test_resolves_native_linux_binary_when_present() {
+        let tmp = tempfile::tempdir().unwrap();
+        let binaries_dir = tmp.path().join("Pal").join("Binaries").join("Linux");
+        std::fs::create_dir_all(&binaries_dir).unwrap();
+        std::fs::write(binaries_dir.join("PalServer-Linux-Shipping"), b"stub").unwrap();
+
+        let resolved = resolve_server_executable(tmp.path());
+        assert_eq!(resolved, Some(binaries_dir.join("PalServer-Linux-Shipping")));
+    }
+
+    #[test]
+    fn test_returns_none_when_nothing_present() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(resolve_server_executable(tmp.path()), None);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn test_prefers_shipping_cmd_exe_over_root_exe_on_windows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shipping_dir = tmp.path().join("Pal").join("Binaries").join("Win64");
+        std::fs::create_dir_all(&shipping_dir).unwrap();
+        std::fs::write(shipping_dir.join("PalServer-Win64-Shipping-Cmd.exe"), b"stub").unwrap();
+        std::fs::write(tmp.path().join("PalServer.exe"), b"stub").unwrap();
+
+        let resolved = resolve_server_executable(tmp.path());
+        assert_eq!(resolved, Some(shipping_dir.join("PalServer-Win64-Shipping-Cmd.exe")));
+    }
+
+    /// Grounds the resolver against a real, known-good native Linux Palworld
+    /// dedicated server install rather than only a synthetic fixture, wherever one
+    /// happens to be available on the machine running the tests. Skips cleanly
+    /// (does not fail) if the fixture isn't present, since this path is specific to
+    /// whichever machine has a real install -- set REAL_PALWORLD_INSTALL_PATH to
+    /// point elsewhere, or rely on the common default location this checks.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn test_resolves_real_native_linux_install_if_present() {
+        let candidate = std::env::var("REAL_PALWORLD_INSTALL_PATH")
+            .unwrap_or_else(|_| {
+                let home = std::env::var("HOME").unwrap_or_default();
+                format!("{}/Games/servers/palworld", home)
+            });
+        let path = std::path::Path::new(&candidate);
+        let native_binary = path.join("Pal").join("Binaries").join("Linux").join("PalServer-Linux-Shipping");
+
+        if !native_binary.exists() {
+            eprintln!(
+                "test_resolves_real_native_linux_install_if_present: skipped, no real install found at {}",
+                candidate
+            );
+            return;
+        }
+
+        let resolved = resolve_server_executable(path);
+        assert_eq!(resolved, Some(native_binary));
+    }
 }
 

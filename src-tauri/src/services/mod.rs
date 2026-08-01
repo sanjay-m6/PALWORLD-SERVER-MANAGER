@@ -12,4 +12,6 @@ pub mod network;
 pub mod installation_manager;
 pub mod update_manager;
 pub mod discord_bot;
+pub mod firewall;
+pub mod server_lifecycle;
 

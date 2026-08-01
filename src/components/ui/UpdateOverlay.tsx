@@ -180,7 +180,7 @@ export const UpdateOverlay: React.FC = () => {
             <div className="flex items-start gap-3">
               {/* Animated update icon */}
               <div className="flex-shrink-0 w-10 h-10 rounded-lg bg-primary-500/10 border border-primary-500/20 flex items-center justify-center">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 text-primary-400 animate-bounce" style={{ animationDuration: '2s' }}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 text-primary-400 animate-bounce anim-duration-2s">
                   <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
                   <polyline points="7 10 12 15 17 10" />
                   <line x1="12" y1="15" x2="12" y2="3" />
@@ -230,8 +230,7 @@ export const UpdateOverlay: React.FC = () => {
       {/* ── Full-Screen Blocking Overlay (Active during download/install) ── */}
       {isUpdating && (
         <div
-          className="fixed inset-0 z-[9999] flex flex-col items-center justify-center select-none"
-          style={{ cursor: 'wait' }}
+          className="fixed inset-0 z-[9999] flex flex-col items-center justify-center select-none cursor-wait"
           // Prevent any keyboard interaction from reaching underlying UI
           onKeyDown={(e) => e.preventDefault()}
           tabIndex={0}
@@ -252,26 +251,15 @@ export const UpdateOverlay: React.FC = () => {
             <div className="relative w-24 h-24 mb-8 flex items-center justify-center">
               {/* Outer rotating ring */}
               <div
-                className="absolute inset-0 rounded-full border-2 border-transparent"
-                style={{
-                  borderTopColor: 'rgba(0, 217, 255, 0.8)',
-                  borderRightColor: 'rgba(0, 217, 255, 0.3)',
-                  animation: 'spin 1.2s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite',
-                }}
+                className="absolute inset-0 rounded-full border-2 border-transparent update-ring-outer"
               />
               {/* Middle pulsing ring */}
               <div
-                className="absolute inset-2 rounded-full border border-cyan-400/30"
-                style={{
-                  animation: 'pulse 2s ease-in-out infinite',
-                }}
+                className="absolute inset-2 rounded-full border border-cyan-400/30 update-ring-middle"
               />
               {/* Inner glowing ring */}
               <div
-                className="absolute inset-4 rounded-full border border-primary-500/20"
-                style={{
-                  animation: 'spin 2.5s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite reverse',
-                }}
+                className="absolute inset-4 rounded-full border border-primary-500/20 update-ring-inner"
               />
               {/* Center icon */}
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="w-8 h-8 text-primary-400 z-10">
@@ -293,20 +281,22 @@ export const UpdateOverlay: React.FC = () => {
 
             {/* Progress bar */}
             <div className="w-64 space-y-2">
-              <div className="relative w-full h-1.5 bg-dark-900 border border-dark-800 rounded-full overflow-hidden">
-                {downloadProgress > 0 ? (
-                  // Determinate progress bar
-                  <div
-                    className="absolute top-0 bottom-0 left-0 bg-gradient-to-r from-primary-500 to-cyan-400 rounded-full transition-all duration-300"
-                    style={{ width: `${downloadProgress}%` }}
-                  />
-                ) : (
-                  // Indeterminate shimmer bar
+              {downloadProgress > 0 ? (
+                // Determinate progress bar
+                <progress
+                  className="pw-progress pw-progress-bordered"
+                  value={downloadProgress}
+                  max={100}
+                  aria-label="Update download progress"
+                />
+              ) : (
+                // Indeterminate shimmer bar
+                <div className="relative w-full h-1.5 bg-dark-900 border border-dark-800 rounded-full overflow-hidden">
                   <div
                     className="absolute top-0 bottom-0 w-[30%] bg-gradient-to-r from-transparent via-primary-500/80 to-transparent rounded-full animate-progress-loading"
                   />
-                )}
-              </div>
+                </div>
+              )}
               {downloadProgress > 0 && (
                 <div className="flex justify-between items-center text-[10px] text-dark-500 font-mono tracking-wider">
                   <span>PROGRESS</span>

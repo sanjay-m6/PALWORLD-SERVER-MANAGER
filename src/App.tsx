@@ -150,12 +150,12 @@ const App: React.FC = () => {
                 <span>INITIALIZING SYSTEM...</span>
                 <span>{Math.round(loaderProgress)}%</span>
               </div>
-              <div className="relative w-full h-1.5 bg-dark-900 border border-dark-800 rounded-full overflow-hidden">
-                <div
-                  className="absolute top-0 bottom-0 left-0 bg-gradient-to-r from-primary-500 to-cyan-400 rounded-full transition-all duration-300"
-                  style={{ width: `${loaderProgress}%` }}
-                />
-              </div>
+              <progress
+                className="pw-progress pw-progress-bordered"
+                value={loaderProgress}
+                max={100}
+                aria-label="Initializing system"
+              />
             </div>
 
             {/* Footer hint */}

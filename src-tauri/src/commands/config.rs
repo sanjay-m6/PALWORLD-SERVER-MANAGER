@@ -199,59 +199,14 @@ pub async fn open_firewall_ports(
     rcon_port: u16,
     rest_api_port: u16,
 ) -> Result<(), String> {
-    let ps1_content = format!(
-        "Remove-NetFirewallRule -DisplayName \"Palworld - {0} - Game Port (UDP)\" -ErrorAction SilentlyContinue
-Remove-NetFirewallRule -DisplayName \"Palworld - {0} - Game Port (TCP)\" -ErrorAction SilentlyContinue
-Remove-NetFirewallRule -DisplayName \"Palworld - {0} - Query Port (UDP)\" -ErrorAction SilentlyContinue
-Remove-NetFirewallRule -DisplayName \"Palworld - {0} - Query Port (TCP)\" -ErrorAction SilentlyContinue
-Remove-NetFirewallRule -DisplayName \"Palworld - {0} - RCON Port (UDP)\" -ErrorAction SilentlyContinue
-Remove-NetFirewallRule -DisplayName \"Palworld - {0} - RCON Port (TCP)\" -ErrorAction SilentlyContinue
-Remove-NetFirewallRule -DisplayName \"Palworld - {0} - REST API Port (UDP)\" -ErrorAction SilentlyContinue
-Remove-NetFirewallRule -DisplayName \"Palworld - {0} - REST API Port (TCP)\" -ErrorAction SilentlyContinue
-New-NetFirewallRule -DisplayName \"Palworld - {0} - Game Port (UDP)\" -Direction Inbound -Action Allow -Protocol UDP -LocalPort {1}
-New-NetFirewallRule -DisplayName \"Palworld - {0} - Game Port (TCP)\" -Direction Inbound -Action Allow -Protocol TCP -LocalPort {1}
-New-NetFirewallRule -DisplayName \"Palworld - {0} - Query Port (UDP)\" -Direction Inbound -Action Allow -Protocol UDP -LocalPort {2}
-New-NetFirewallRule -DisplayName \"Palworld - {0} - Query Port (TCP)\" -Direction Inbound -Action Allow -Protocol TCP -LocalPort {2}
-New-NetFirewallRule -DisplayName \"Palworld - {0} - RCON Port (UDP)\" -Direction Inbound -Action Allow -Protocol UDP -LocalPort {3}
-New-NetFirewallRule -DisplayName \"Palworld - {0} - RCON Port (TCP)\" -Direction Inbound -Action Allow -Protocol TCP -LocalPort {3}
-New-NetFirewallRule -DisplayName \"Palworld - {0} - REST API Port (UDP)\" -Direction Inbound -Action Allow -Protocol UDP -LocalPort {4}
-New-NetFirewallRule -DisplayName \"Palworld - {0} - REST API Port (TCP)\" -Direction Inbound -Action Allow -Protocol TCP -LocalPort {4}",
-        server_name, game_port, query_port, rcon_port, rest_api_port
-    );
-
-    let mut temp_file = std::env::temp_dir();
-    temp_file.push("palworld_firewall.ps1");
-    std::fs::write(&temp_file, ps1_content)
-        .map_err(|e| format!("Failed to write temporary script: {}", e))?;
-
-    let cmd = format!(
-        "Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \"{}\"' -Verb RunAs -Wait",
-        temp_file.to_string_lossy().replace('\\', "/")
-    );
-
-    let mut cmd_obj = std::process::Command::new("powershell");
-    cmd_obj.args(&["-Command", &cmd]);
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd_obj.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-
-    let output = cmd_obj.output()
-        .map_err(|e| format!("Failed to start PowerShell UAC prompt: {}", e))?;
-
-    let _ = std::fs::remove_file(&temp_file);
-
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        if err.contains("canceled") || err.contains("cancelled") {
-            return Err("Firewall configuration was cancelled or UAC permission was denied.".to_string());
-        }
-        return Err(format!("Failed to execute UAC command: {}", err));
-    }
-
-    Ok(())
+    crate::services::firewall::FirewallService::open_ports(
+        &server_name,
+        game_port,
+        query_port,
+        rcon_port,
+        rest_api_port,
+    )
+    .await
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -264,94 +219,21 @@ pub struct FirewallStatus {
 }
 
 #[tauri::command]
-pub async fn check_firewall_status(server_name: String) -> Result<FirewallStatus, String> {
-    let filter = format!("Palworld - {} - *", server_name);
-    let mut cmd_obj = std::process::Command::new("powershell");
-    cmd_obj.args(&[
-        "-NoProfile",
-        "-Command",
-        &format!("Get-NetFirewallRule -DisplayName '{}' -ErrorAction SilentlyContinue | Select-Object DisplayName, Enabled | ConvertTo-Json", filter)
-    ]);
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd_obj.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-
-    let output = cmd_obj.output()
-        .map_err(|e| e.to_string())?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-
-    let mut game_tcp = false;
-    let mut game_udp = false;
-    let mut query_tcp = false;
-    let mut query_udp = false;
-    let mut rcon_tcp = false;
-    let mut rcon_udp = false;
-    let mut rest_tcp = false;
-    let mut rest_udp = false;
-
-    if output.status.success() && !stdout.is_empty() {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&stdout) {
-            let items = if val.is_array() {
-                val.as_array().unwrap().clone()
-            } else {
-                vec![val]
-            };
-
-            for item in items {
-                if let Some(display_name) = item.get("DisplayName").and_then(|d| d.as_str()) {
-                    let enabled_val = item.get("Enabled");
-                    let enabled = if let Some(b) = enabled_val.and_then(|v| v.as_bool()) {
-                        b
-                    } else if let Some(s) = enabled_val.and_then(|v| v.as_str()) {
-                        s == "True" || s == "1"
-                    } else if let Some(i) = enabled_val.and_then(|v| v.as_i64()) {
-                        i == 1
-                    } else {
-                        false
-                    };
-
-                    if enabled {
-                        if display_name.contains("Game Port") {
-                            if display_name.contains("(TCP)") {
-                                game_tcp = true;
-                            } else if display_name.contains("(UDP)") {
-                                game_udp = true;
-                            }
-                        } else if display_name.contains("Query Port") {
-                            if display_name.contains("(TCP)") {
-                                query_tcp = true;
-                            } else if display_name.contains("(UDP)") {
-                                query_udp = true;
-                            }
-                        } else if display_name.contains("RCON Port") {
-                            if display_name.contains("(TCP)") {
-                                rcon_tcp = true;
-                            } else if display_name.contains("(UDP)") {
-                                rcon_udp = true;
-                            }
-                        } else if display_name.contains("REST API Port") {
-                            if display_name.contains("(TCP)") {
-                                rest_tcp = true;
-                            } else if display_name.contains("(UDP)") {
-                                rest_udp = true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(FirewallStatus {
-        game_port_allowed: game_tcp && game_udp,
-        query_port_allowed: query_tcp && query_udp,
-        rcon_port_allowed: rcon_tcp && rcon_udp,
-        rest_api_port_allowed: rest_tcp && rest_udp,
-    })
+pub async fn check_firewall_status(
+    server_name: String,
+    game_port: u16,
+    query_port: u16,
+    rcon_port: u16,
+    rest_api_port: u16,
+) -> Result<FirewallStatus, String> {
+    crate::services::firewall::FirewallService::check_status(
+        &server_name,
+        game_port,
+        query_port,
+        rcon_port,
+        rest_api_port,
+    )
+    .await
 }
 
 #[tauri::command]

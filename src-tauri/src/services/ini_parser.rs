@@ -301,4 +301,77 @@ OptionSettings = (Difficulty=Normal,ExpRate=3.000000)"#;
         assert_eq!(settings.get("Difficulty"), Some(&"Normal".to_string()));
         assert_eq!(settings.get("ExpRate"), Some(&"3.000000".to_string()));
     }
+
+    #[test]
+    fn test_parse_empty_content_returns_empty_map() {
+        assert!(parse_palworld_settings("").is_empty());
+        assert!(parse_palworld_settings("no option settings line here").is_empty());
+    }
+
+    #[test]
+    fn test_parse_handles_nested_parentheses_in_value() {
+        // Palworld emits some settings (e.g. arrays/lists) with nested parens; the
+        // parser must not treat commas inside them as pair separators.
+        let content = "OptionSettings=(Difficulty=None,SomeList=(1,2,3),ExpRate=1.000000)";
+        let settings = parse_palworld_settings(content);
+        assert_eq!(settings.get("Difficulty"), Some(&"None".to_string()));
+        assert_eq!(settings.get("SomeList"), Some(&"(1,2,3)".to_string()));
+        assert_eq!(settings.get("ExpRate"), Some(&"1.000000".to_string()));
+    }
+
+    #[test]
+    fn test_serialize_is_deterministic() {
+        let mut settings = HashMap::new();
+        settings.insert("Zebra".to_string(), "1".to_string());
+        settings.insert("Alpha".to_string(), "2".to_string());
+        settings.insert("Mike".to_string(), "3".to_string());
+
+        let first = serialize_palworld_settings(&settings);
+        let second = serialize_palworld_settings(&settings);
+        assert_eq!(first, second, "serialization must be deterministic (keys sorted) for stable diffs/config writes");
+        // Alpha should sort before Mike before Zebra.
+        let alpha_pos = first.find("Alpha").unwrap();
+        let mike_pos = first.find("Mike").unwrap();
+        let zebra_pos = first.find("Zebra").unwrap();
+        assert!(alpha_pos < mike_pos && mike_pos < zebra_pos);
+    }
+
+    #[test]
+    fn test_config_to_map_quotes_string_fields() {
+        let config = crate::models::PalworldConfig {
+            server_name: "My Server".to_string(),
+            ..Default::default()
+        };
+        let map = config_to_map(&config);
+        assert_eq!(map.get("ServerName"), Some(&"\"My Server\"".to_string()));
+    }
+
+    /// KNOWN ISSUE: config_to_map wraps free-text fields in literal quotes with no
+    /// escaping. A server name/description/etc. containing a `"` breaks out of its
+    /// field in the generated OptionSettings=(...) line and can inject additional
+    /// key=value pairs (or at minimum corrupt the file) on the next config write.
+    /// This test documents the current (buggy) behavior; it's expected to start
+    /// failing once the escaping is fixed, which is the point -- flip the assertion
+    /// then rather than deleting this test.
+    #[test]
+    fn test_config_to_map_does_not_escape_embedded_quotes_known_bug() {
+        let config = crate::models::PalworldConfig {
+            server_name: "Injected\",RCONEnabled=True,AdminPassword=\"hacked".to_string(),
+            ..Default::default()
+        };
+        let map = config_to_map(&config);
+        let serialized = map.get("ServerName").unwrap();
+
+        // What SHOULD happen: the embedded quote is escaped so it can't break out of
+        // the field. What CURRENTLY happens: it isn't, so the raw value round-trips
+        // unescaped straight into the file.
+        let is_escaped = serialized != &format!(
+            "\"{}\"",
+            "Injected\",RCONEnabled=True,AdminPassword=\"hacked"
+        );
+        assert!(
+            !is_escaped,
+            "ServerName escaping appears to have been fixed -- update this test to assert the safe behavior instead of documenting the bug."
+        );
+    }
 }

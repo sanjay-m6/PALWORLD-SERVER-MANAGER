@@ -1,5 +1,23 @@
 import React, { useMemo } from 'react';
 
+// Literal (non-interpolated) variant/height classes so Tailwind's JIT scanner can find them,
+// and so per-series colors are driven by static CSS instead of inline style attributes.
+const COLOR_VARIANTS: Record<string, string> = {
+  '#06b6d4': 'perf-chart-cyan',
+  '#f59e0b': 'perf-chart-amber',
+};
+const DEFAULT_COLOR_VARIANT = 'perf-chart-cyan';
+
+const HEIGHT_CLASSES: Record<number, string> = {
+  60: 'h-[60px]',
+  70: 'h-[70px]',
+  80: 'h-[80px]',
+  90: 'h-[90px]',
+  100: 'h-[100px]',
+  120: 'h-[120px]',
+};
+const DEFAULT_HEIGHT_CLASS = HEIGHT_CLASSES[80];
+
 interface DataPoint {
   value: number;
   timestamp: number;
@@ -74,21 +92,23 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({
     };
   }, [data, maxPoints, height, externalMax, width, chartHeight, paddingTop]);
 
+  const colorVariant = COLOR_VARIANTS[color] ?? DEFAULT_COLOR_VARIANT;
+  const heightClass = HEIGHT_CLASSES[height] ?? DEFAULT_HEIGHT_CLASS;
+
   return (
-    <div className="glass-card border border-dark-750/30 bg-dark-900/60 p-4 rounded-xl space-y-2">
+    <div className={`glass-card border border-dark-750/30 bg-dark-900/60 p-4 rounded-xl space-y-2 ${colorVariant}`}>
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div
-            className="w-2 h-2 rounded-full"
-            style={{ backgroundColor: color, boxShadow: `0 0 6px ${color}80` }}
+            className="perf-chart-badge w-2 h-2 rounded-full"
           />
           <span className="text-[10px] font-black uppercase tracking-wider text-dark-400">
             {label}
           </span>
         </div>
         <div className="flex items-center gap-1">
-          <span className="text-sm font-black" style={{ color }}>
+          <span className="text-sm font-black">
             {currentValue}
           </span>
           <span className="text-[9px] text-dark-500 font-bold uppercase">{unit}</span>
@@ -96,7 +116,7 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({
       </div>
 
       {/* Chart */}
-      <div className="relative" style={{ height }}>
+      <div className={`relative ${heightClass}`}>
         {data.length < 2 ? (
           <div className="absolute inset-0 flex items-center justify-center">
             <span className="text-[10px] text-dark-600 uppercase tracking-wider font-semibold">
@@ -141,7 +161,7 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({
               strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
-              style={{ filter: `drop-shadow(0 0 3px ${color}60)` }}
+              className="perf-chart-line"
             />
 
             {/* Current value dot */}
@@ -156,7 +176,7 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({
                 }
                 r="3"
                 fill={color}
-                style={{ filter: `drop-shadow(0 0 4px ${color})` }}
+                className="perf-chart-point"
               />
             )}
           </svg>

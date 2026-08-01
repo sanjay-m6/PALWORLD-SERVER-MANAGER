@@ -31,11 +31,13 @@ export const BackgroundSlideshow: React.FC = () => {
               isActive ? 'opacity-100' : 'opacity-0'
             }`}
           >
-            <div
-              className={`absolute inset-0 w-full h-full bg-cover bg-center bg-no-repeat transition-transform duration-[10000ms] ${
+            <img
+              src={src}
+              alt=""
+              aria-hidden="true"
+              className={`absolute inset-0 w-full h-full object-cover transition-transform duration-[10000ms] ${
                 isActive ? 'animate-ken-burns' : ''
               }`}
-              style={{ backgroundImage: `url(${src})` }}
             />
           </div>
         );

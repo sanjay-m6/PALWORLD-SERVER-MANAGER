@@ -6,8 +6,6 @@
     "core:default",
     "opener:default",
     "dialog:default",
-    "shell:allow-open",
-    "shell:allow-execute",
     "process:allow-exit",
     "process:allow-restart",
     "core:window:allow-minimize",

@@ -681,3 +681,139 @@ impl Database {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::CreateServerRequest;
+
+    fn test_db() -> (Database, tempfile::TempDir) {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("test.db");
+        let db = Database::new(db_path).unwrap();
+        (db, tmp)
+    }
+
+    fn sample_request(name: &str) -> CreateServerRequest {
+        CreateServerRequest {
+            name: name.to_string(),
+            description: Some("A test server".to_string()),
+            install_path: "/tmp/does-not-matter".to_string(),
+            preset: "Balanced".to_string(),
+            game_port: 8211,
+            query_port: 27015,
+            rcon_port: 25575,
+            rest_api_port: 8212,
+            max_players: 32,
+            admin_password: "changeme".to_string(),
+            server_password: None,
+            is_public: false,
+            auto_start: false,
+            host: None,
+            is_remote: Some(false),
+            is_import: Some(false),
+            auto_restart: Some(true),
+            run_as_admin: Some(true),
+        }
+    }
+
+    #[test]
+    fn test_new_creates_working_database_with_schema() {
+        let (db, _tmp) = test_db();
+        // Schema init succeeded and the servers table is queryable and empty.
+        let servers = db.get_all_servers().unwrap();
+        assert!(servers.is_empty());
+    }
+
+    #[test]
+    fn test_create_and_get_all_servers_roundtrip() {
+        let (db, _tmp) = test_db();
+        let req = sample_request("My Test Server");
+        let id = db.create_server(&req, "{}").unwrap();
+        assert!(id > 0);
+
+        let servers = db.get_all_servers().unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].id, id);
+        assert_eq!(servers[0].name, "My Test Server");
+        assert_eq!(servers[0].ports.game_port, 8211);
+        assert_eq!(servers[0].ports.rcon_port, 25575);
+        assert_eq!(servers[0].admin_password, "changeme");
+        // New servers must start stopped, not silently "running" or some other state.
+        assert_eq!(servers[0].status, crate::models::ServerStatus::Stopped);
+    }
+
+    #[test]
+    fn test_create_server_assigns_distinct_ids() {
+        let (db, _tmp) = test_db();
+        let id1 = db.create_server(&sample_request("Server A"), "{}").unwrap();
+        let id2 = db.create_server(&sample_request("Server B"), "{}").unwrap();
+        assert_ne!(id1, id2);
+    }
+
+    #[test]
+    fn test_update_server_status() {
+        let (db, _tmp) = test_db();
+        let id = db.create_server(&sample_request("Status Test"), "{}").unwrap();
+
+        db.update_server_status(id, "running").unwrap();
+        let servers = db.get_all_servers().unwrap();
+        assert_eq!(servers[0].status, crate::models::ServerStatus::Running);
+
+        db.update_server_status(id, "crashed").unwrap();
+        let servers = db.get_all_servers().unwrap();
+        assert_eq!(servers[0].status, crate::models::ServerStatus::Crashed);
+    }
+
+    #[test]
+    fn test_delete_server_removes_it() {
+        let (db, _tmp) = test_db();
+        let id = db.create_server(&sample_request("To Delete"), "{}").unwrap();
+        assert_eq!(db.get_all_servers().unwrap().len(), 1);
+
+        db.delete_server(id).unwrap();
+        assert!(db.get_all_servers().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_update_server_config_persists_json() {
+        let (db, _tmp) = test_db();
+        let id = db.create_server(&sample_request("Config Test"), "{}").unwrap();
+
+        db.update_server_config(id, r#"{"expRate": 3.5}"#).unwrap();
+        let servers = db.get_all_servers().unwrap();
+        assert_eq!(servers[0].config_json, r#"{"expRate": 3.5}"#);
+    }
+
+    #[test]
+    fn test_get_setting_returns_none_for_missing_key() {
+        let (db, _tmp) = test_db();
+        assert_eq!(db.get_setting("does_not_exist_setting").unwrap(), None);
+    }
+
+    #[test]
+    fn test_set_then_get_setting_roundtrip() {
+        let (db, _tmp) = test_db();
+        db.set_setting("steamcmd_path", "/opt/steamcmd/steamcmd.sh").unwrap();
+        assert_eq!(
+            db.get_setting("steamcmd_path").unwrap(),
+            Some("/opt/steamcmd/steamcmd.sh".to_string())
+        );
+    }
+
+    #[test]
+    fn test_set_setting_overwrites_existing_value() {
+        let (db, _tmp) = test_db();
+        db.set_setting("discord_bot_enabled", "false").unwrap();
+        db.set_setting("discord_bot_enabled", "true").unwrap();
+        assert_eq!(db.get_setting("discord_bot_enabled").unwrap(), Some("true".to_string()));
+    }
+
+    #[test]
+    fn test_default_settings_seeded_by_schema() {
+        // schema.sql seeds an empty steamcmd_path default -- confirms the schema's
+        // INSERT OR IGNORE seed rows actually ran during Database::new.
+        let (db, _tmp) = test_db();
+        assert_eq!(db.get_setting("steamcmd_path").unwrap(), Some(String::new()));
+    }
+}

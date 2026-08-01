@@ -9,7 +9,13 @@ use anyhow::{Result, Context};
 use crate::AppState;
 
 const PALWORLD_SERVER_APP_ID: &str = "2394010";
+
+#[cfg(target_os = "windows")]
 const STEAMCMD_URL: &str = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip";
+#[cfg(target_os = "macos")]
+const STEAMCMD_URL: &str = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_osx.tar.gz";
+#[cfg(all(unix, not(target_os = "macos")))]
+const STEAMCMD_URL: &str = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz";
 
 pub struct SteamCmdService {
     base_dir: PathBuf,
@@ -25,7 +31,12 @@ impl SteamCmdService {
     }
 
     pub fn write_optimization_config(&self) {
-        let cfg_path = self.get_steamcmd_dir().join("steam_dev.cfg");
+        let dir = self.get_steamcmd_dir();
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            log::error!("[STEAMCMD] Failed to create SteamCMD directory for optimization config: {}", e);
+            return;
+        }
+        let cfg_path = dir.join("steam_dev.cfg");
         let cfg_content = "\
 @nClientDownloadEnableHTTP2PlatformWindows 1
 @fDownloadRateImprovementToAddAnotherConnection 1.1
@@ -39,11 +50,71 @@ impl SteamCmdService {
     }
 
     pub fn get_steamcmd_exe(&self) -> PathBuf {
-        self.get_steamcmd_dir().join("steamcmd.exe")
+        #[cfg(target_os = "windows")]
+        {
+            self.get_steamcmd_dir().join("steamcmd.exe")
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.get_steamcmd_dir().join("steamcmd.sh")
+        }
     }
 
     pub fn is_installed(&self) -> bool {
         self.get_steamcmd_exe().exists()
+    }
+
+    /// Resolves the SteamCMD executable to use, preferring a user-configured custom
+    /// path over the app-managed default location. Pure path resolution -- does not
+    /// check existence or install anything. Use `ensure_available` when you need a
+    /// path that's guaranteed to actually work.
+    pub fn resolve_configured_exe(&self, custom_path: Option<String>) -> PathBuf {
+        match custom_path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+            Some(p) => PathBuf::from(p),
+            None => self.get_steamcmd_exe(),
+        }
+    }
+
+    /// The single guarded path every caller should use to obtain a working SteamCMD
+    /// executable, instead of re-implementing this resolution/auto-install logic.
+    ///
+    /// - A user-configured custom path is used as-is and is never silently overridden:
+    ///   if it doesn't exist, that's a configuration error to report, not a cue to
+    ///   auto-download a second copy behind the user's back.
+    /// - If no custom path is configured and a known-good (already-existing) default
+    ///   install is present, it's used as-is -- no redundant re-download.
+    /// - Only when neither applies (no custom path, nothing installed yet) does this
+    ///   automatically download and install SteamCMD.
+    pub async fn ensure_available(&self, custom_path: Option<String>) -> Result<PathBuf> {
+        let custom_path = custom_path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+
+        if let Some(path) = custom_path {
+            let p = PathBuf::from(&path);
+            if p.exists() {
+                return Ok(p);
+            }
+            anyhow::bail!(
+                "Configured SteamCMD path '{}' does not exist. Please fix it in Settings, or clear it to use the automatically-managed installation.",
+                p.display()
+            );
+        }
+
+        let default_exe = self.get_steamcmd_exe();
+        if default_exe.exists() {
+            return Ok(default_exe);
+        }
+
+        log::info!("[STEAMCMD] No installation found and no custom path configured. Installing automatically...");
+        self.install().await.context("Failed to automatically install SteamCMD")?;
+
+        if !default_exe.exists() {
+            anyhow::bail!(
+                "SteamCMD installation finished but the executable still could not be found at '{}'.",
+                default_exe.display()
+            );
+        }
+
+        Ok(default_exe)
     }
 
     /// Download and install SteamCMD
@@ -62,10 +133,34 @@ impl SteamCmdService {
 
         let target_dir = install_dir.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-            archive.extract(&target_dir)?;
+            #[cfg(target_os = "windows")]
+            {
+                let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+                archive.extract(&target_dir)?;
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let decoder = flate2::read::GzDecoder::new(Cursor::new(bytes));
+                let mut archive = tar::Archive::new(decoder);
+                archive.unpack(&target_dir)?;
+            }
             Ok(())
         }).await??;
+
+        // Belt-and-suspenders: make sure the launcher script is executable. Archive
+        // permission bits aren't always reliably preserved across extraction methods.
+        #[cfg(not(target_os = "windows"))]
+        {
+            let exe = install_dir.join("steamcmd.sh");
+            if exe.exists() {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = std::fs::metadata(&exe) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(perms.mode() | 0o111);
+                    let _ = std::fs::set_permissions(&exe, perms);
+                }
+            }
+        }
 
         log::info!("[STEAMCMD] Installed at {:?}", install_dir);
         Ok(())
@@ -82,18 +177,7 @@ impl SteamCmdService {
                 None
             }
         });
-        let steamcmd_exe = if let Some(path) = custom_path {
-            if !path.trim().is_empty() {
-                PathBuf::from(path)
-            } else {
-                self.get_steamcmd_exe()
-            }
-        } else {
-            self.get_steamcmd_exe()
-        };
-        if !steamcmd_exe.exists() {
-            anyhow::bail!("SteamCMD not installed. Please install SteamCMD first.");
-        }
+        let steamcmd_exe = self.ensure_available(custom_path).await?;
 
         std::fs::create_dir_all(install_path)?;
 
@@ -303,7 +387,7 @@ impl SteamCmdService {
         let install_dir = self.get_steamcmd_dir();
 
         // Remove exe and cache but keep steamapps
-        let exe_path = install_dir.join("steamcmd.exe");
+        let exe_path = self.get_steamcmd_exe();
         if exe_path.exists() {
             let _ = std::fs::remove_file(&exe_path);
         }
@@ -317,5 +401,102 @@ impl SteamCmdService {
 
         log::info!("[STEAMCMD] Repairing - re-downloading...");
         self.install().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn service_in(dir: &std::path::Path) -> SteamCmdService {
+        SteamCmdService::new(dir.to_path_buf())
+    }
+
+    #[test]
+    fn test_get_steamcmd_exe_uses_platform_correct_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service_in(tmp.path());
+        let exe = svc.get_steamcmd_exe();
+
+        #[cfg(target_os = "windows")]
+        assert_eq!(exe.file_name().unwrap(), "steamcmd.exe");
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(exe.file_name().unwrap(), "steamcmd.sh");
+    }
+
+    #[test]
+    fn test_is_installed_false_when_nothing_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service_in(tmp.path());
+        assert!(!svc.is_installed());
+    }
+
+    #[test]
+    fn test_is_installed_true_once_exe_exists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service_in(tmp.path());
+        let exe = svc.get_steamcmd_exe();
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"fake").unwrap();
+        assert!(svc.is_installed());
+    }
+
+    #[test]
+    fn test_resolve_configured_exe_prefers_custom_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service_in(tmp.path());
+        let custom = "/some/custom/steamcmd".to_string();
+        let resolved = svc.resolve_configured_exe(Some(custom.clone()));
+        assert_eq!(resolved, PathBuf::from(custom));
+    }
+
+    #[test]
+    fn test_resolve_configured_exe_falls_back_to_default_when_custom_empty_or_whitespace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service_in(tmp.path());
+        assert_eq!(svc.resolve_configured_exe(Some("".to_string())), svc.get_steamcmd_exe());
+        assert_eq!(svc.resolve_configured_exe(Some("   ".to_string())), svc.get_steamcmd_exe());
+        assert_eq!(svc.resolve_configured_exe(None), svc.get_steamcmd_exe());
+    }
+
+    #[tokio::test]
+    async fn test_ensure_available_uses_existing_custom_path_as_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service_in(tmp.path());
+
+        let custom_exe = tmp.path().join("my_custom_steamcmd");
+        std::fs::write(&custom_exe, b"fake").unwrap();
+
+        let resolved = svc.ensure_available(Some(custom_exe.to_string_lossy().to_string())).await.unwrap();
+        assert_eq!(resolved, custom_exe);
+    }
+
+    #[tokio::test]
+    async fn test_ensure_available_errors_on_invalid_custom_path_without_auto_installing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service_in(tmp.path());
+
+        let missing_custom = tmp.path().join("does_not_exist_steamcmd");
+        let result = svc.ensure_available(Some(missing_custom.to_string_lossy().to_string())).await;
+
+        assert!(result.is_err(), "an invalid custom path must be reported, not silently replaced");
+        // Must NOT have fallen back to downloading into the default location.
+        assert!(!svc.get_steamcmd_exe().exists(), "an invalid custom path must never trigger auto-install to the default location");
+    }
+
+    #[tokio::test]
+    async fn test_ensure_available_uses_existing_default_without_reinstalling() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service_in(tmp.path());
+
+        let default_exe = svc.get_steamcmd_exe();
+        std::fs::create_dir_all(default_exe.parent().unwrap()).unwrap();
+        std::fs::write(&default_exe, b"already here").unwrap();
+        let original_contents = std::fs::read(&default_exe).unwrap();
+
+        let resolved = svc.ensure_available(None).await.unwrap();
+        assert_eq!(resolved, default_exe);
+        // Must not have been touched/redownloaded -- same bytes as before.
+        assert_eq!(std::fs::read(&default_exe).unwrap(), original_contents);
     }
 }

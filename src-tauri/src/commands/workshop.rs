@@ -60,18 +60,13 @@ pub async fn download_workshop_mod(
     
     // Run SteamCMD to download the workshop item
     let (steamcmd_exe, steamcmd_dir) = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        if let Ok(Some(path)) = db.get_setting("steamcmd_path") {
-            if !path.trim().is_empty() {
-                let exe = std::path::PathBuf::from(path);
-                let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| state.steamcmd.get_steamcmd_dir());
-                (exe, dir)
-            } else {
-                (state.steamcmd.get_steamcmd_exe(), state.steamcmd.get_steamcmd_dir())
-            }
-        } else {
-            (state.steamcmd.get_steamcmd_exe(), state.steamcmd.get_steamcmd_dir())
-        }
+        let custom_path: Option<String> = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.get_setting("steamcmd_path").unwrap_or(None)
+        };
+        let exe = state.steamcmd.resolve_configured_exe(custom_path);
+        let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| state.steamcmd.get_steamcmd_dir());
+        (exe, dir)
     };
 
     if !steamcmd_exe.exists() {
@@ -537,7 +532,7 @@ fn get_all_steam_library_workshop_dirs(app_id: &str) -> Vec<std::path::PathBuf> 
     let mut dirs = Vec::new();
     
     // Get primary steam directory from registry
-    let mut primary_steam_dir = None;
+    let mut primary_steam_dir: Option<std::path::PathBuf> = None;
     #[cfg(target_os = "windows")]
     {
         if let Ok(output) = std::process::Command::new("reg")

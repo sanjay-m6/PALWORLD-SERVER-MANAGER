@@ -365,34 +365,8 @@ async fn execute_scheduled_task(app_handle: AppHandle, server_id: i64, task_id: 
         match task_type.as_str() {
             "restart" => {
                 log::info!("[SCHEDULER] Performing scheduled restart for server ID {}", server_id);
-                let _ = state.process_manager.stop_server(server_id, crate::services::process_manager::StopReason::ScheduledRestart);
-                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-                if let Some(params) = get_start_params(&state, server_id) {
-                    if let Ok(db) = state.db.lock() {
-                        let _ = db.update_server_status(server_id, "starting");
-                        let _ = db.update_server_last_started(server_id);
-                    }
-                    match state.process_manager.start_server(
-                        server_id,
-                        &params.0,
-                        &params.1,
-                        params.2,
-                        params.3,
-                        params.4,
-                        &params.5,
-                    ) {
-                        Ok(_) => {
-                            if let Ok(db) = state.db.lock() {
-                                let _ = db.update_server_status(server_id, "running");
-                            }
-                        }
-                        Err(e) => {
-                            log::error!("[SCHEDULER] Failed to restart server ID {}: {}", server_id, e);
-                            if let Ok(db) = state.db.lock() {
-                                let _ = db.update_server_status(server_id, "crashed");
-                            }
-                        }
-                    }
+                if let Err(e) = state.lifecycle.restart(&app_handle, &state, server_id, crate::services::process_manager::StopReason::ScheduledRestart).await {
+                    log::error!("[SCHEDULER] Failed to restart server ID {}: {}", server_id, e);
                 }
             }
             "backup" => {
@@ -432,15 +406,16 @@ async fn execute_scheduled_task(app_handle: AppHandle, server_id: i64, task_id: 
                     None
                 };
                 if let Some(server) = server_opt {
-                    let was_running = state.process_manager.is_server_running(server_id);
+                    let was_running = state.lifecycle.is_running(&state, server_id);
                     if was_running {
-                        let _ = state.process_manager.stop_server(server_id, crate::services::process_manager::StopReason::UpdateRequired);
-                        tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+                        if let Err(e) = state.lifecycle.stop(&app_handle, &state, server_id, crate::services::process_manager::StopReason::UpdateRequired, true).await {
+                            log::error!("[SCHEDULER] Failed to stop server ID {} before update: {}", server_id, e);
+                        }
                     }
-                    
+
                     let install_path_str = server.install_path.to_string_lossy().to_string();
                     let branch_str = server.branch.clone();
-                    
+
                     let update_res = state.steamcmd.update_server(
                         app_handle.clone(),
                         &install_path_str,
@@ -448,60 +423,13 @@ async fn execute_scheduled_task(app_handle: AppHandle, server_id: i64, task_id: 
                     ).await;
 
                     if update_res.is_ok() && was_running {
-                        if let Some(params) = get_start_params(&state, server_id) {
-                            if let Ok(db) = state.db.lock() {
-                                let _ = db.update_server_status(server_id, "starting");
-                                let _ = db.update_server_last_started(server_id);
-                            }
-                            match state.process_manager.start_server(
-                                server_id,
-                                &params.0,
-                                &params.1,
-                                params.2,
-                                params.3,
-                                params.4,
-                                &params.5,
-                            ) {
-                                Ok(_) => {
-                                    if let Ok(db) = state.db.lock() {
-                                        let _ = db.update_server_status(server_id, "running");
-                                    }
-                                }
-                                Err(e) => {
-                                    log::error!("[SCHEDULER] Failed to start server ID {} after update: {}", server_id, e);
-                                    if let Ok(db) = state.db.lock() {
-                                        let _ = db.update_server_status(server_id, "crashed");
-                                    }
-                                }
-                            }
+                        if let Err(e) = state.lifecycle.start(&app_handle, &state, server_id).await {
+                            log::error!("[SCHEDULER] Failed to start server ID {} after update: {}", server_id, e);
                         }
                     }
                 }
             }
             _ => {}
         }
-    }
-}
-
-fn get_start_params(state: &crate::AppState, server_id: i64) -> Option<(String, String, u16, u16, u16, String)> {
-    if let Ok(db) = state.db.lock() {
-        if let Ok(conn) = db.get_connection() {
-            conn.query_row(
-                "SELECT install_path, startup_args, game_port, query_port, rcon_port, admin_password FROM servers WHERE id = ?1",
-                [server_id],
-                |row| Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1).unwrap_or_default(),
-                    row.get::<_, u16>(2).unwrap_or(8211),
-                    row.get::<_, u16>(3).unwrap_or(27015),
-                    row.get::<_, u16>(4).unwrap_or(25575),
-                    row.get::<_, String>(5).unwrap_or_default(),
-                )),
-            ).ok()
-        } else {
-            None
-        }
-    } else {
-        None
     }
 }

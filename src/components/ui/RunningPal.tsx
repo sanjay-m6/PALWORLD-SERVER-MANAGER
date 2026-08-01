@@ -1,5 +1,29 @@
 import React from 'react';
 
+// Literal (non-interpolated) size classes so Tailwind's JIT scanner can find them at build time.
+// Covers all current call sites (64/72/80/88/96) plus common neighbors for future use.
+const SIZE_CLASSES: Record<number, string> = {
+  32: 'w-[32px] h-[32px]',
+  40: 'w-[40px] h-[40px]',
+  48: 'w-[48px] h-[48px]',
+  56: 'w-[56px] h-[56px]',
+  64: 'w-[64px] h-[64px]',
+  72: 'w-[72px] h-[72px]',
+  80: 'w-[80px] h-[80px]',
+  88: 'w-[88px] h-[88px]',
+  96: 'w-[96px] h-[96px]',
+  104: 'w-[104px] h-[104px]',
+  112: 'w-[112px] h-[112px]',
+  120: 'w-[120px] h-[120px]',
+  128: 'w-[128px] h-[128px]',
+};
+const DEFAULT_SIZE_CLASS = SIZE_CLASSES[72];
+
+function getSizeClass(size: number): string {
+  const rounded = Math.max(32, Math.min(128, Math.round(size / 8) * 8));
+  return SIZE_CLASSES[rounded] ?? DEFAULT_SIZE_CLASS;
+}
+
 interface RunningPalProps {
   size?: number;
   className?: string;
@@ -45,9 +69,8 @@ export const RunningPal: React.FC<RunningPalProps> = ({
   
   return (
     <div className={`flex flex-col items-center justify-center select-none ${className}`}>
-      <div 
-        className="relative flex items-center justify-center"
-        style={{ width: `${size}px`, height: `${size}px` }}
+      <div
+        className={`relative flex items-center justify-center ${getSizeClass(size)}`}
       >
         <svg 
           viewBox="0 0 100 100" 

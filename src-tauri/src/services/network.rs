@@ -51,3 +51,51 @@ impl NetworkUtils {
         start_port
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_port_occupied_by_tcp_listener_is_reported_unavailable() {
+        let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        assert!(!NetworkUtils::is_tcp_port_available(port), "a port with a live TCP listener must not be reported available");
+        // is_port_available requires BOTH tcp and udp free -- an occupied tcp port
+        // must fail the combined check even if udp on that port is free.
+        assert!(!NetworkUtils::is_port_available(port));
+    }
+
+    #[test]
+    fn test_port_occupied_by_udp_socket_is_reported_unavailable() {
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+
+        assert!(!NetworkUtils::is_udp_port_available(port));
+        assert!(!NetworkUtils::is_port_available(port));
+    }
+
+    #[test]
+    fn test_find_available_port_skips_occupied_port() {
+        let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+        let occupied_port = listener.local_addr().unwrap().port();
+
+        let found = NetworkUtils::find_available_port(occupied_port);
+        assert_ne!(found, occupied_port, "must not return a port it just found occupied");
+        assert!(NetworkUtils::is_port_available(found));
+
+        drop(listener);
+    }
+
+    #[test]
+    fn test_find_available_port_returns_the_start_port_when_free() {
+        // Bind and immediately release to get a definitely-free ephemeral port number,
+        // then confirm find_available_port returns exactly that port without skipping.
+        let port = {
+            let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        assert_eq!(NetworkUtils::find_available_port(port), port);
+    }
+}

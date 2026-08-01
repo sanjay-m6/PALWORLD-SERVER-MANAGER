@@ -42,8 +42,8 @@ export const tauriCommands = {
     invoke<{ gamePort: number; queryPort: number; rconPort: number; restApiPort: number }>('allocate_ports', { serverId }),
   openFirewallPorts: (serverName: string, gamePort: number, queryPort: number, rconPort: number, restApiPort: number) =>
     invoke<void>('open_firewall_ports', { serverName, gamePort, queryPort, rconPort, restApiPort }),
-  checkFirewallStatus: (serverName: string) =>
-    invoke<{ gamePortAllowed: boolean; queryPortAllowed: boolean; rconPortAllowed: boolean; restApiPortAllowed: boolean }>('check_firewall_status', { serverName }),
+  checkFirewallStatus: (serverName: string, gamePort: number, queryPort: number, rconPort: number, restApiPort: number) =>
+    invoke<{ gamePortAllowed: boolean; queryPortAllowed: boolean; rconPortAllowed: boolean; restApiPortAllowed: boolean }>('check_firewall_status', { serverName, gamePort, queryPort, rconPort, restApiPort }),
   getRawConfig: (serverId: number) => invoke<string>('get_raw_config', { serverId }),
   saveRawConfig: (serverId: number, content: string) =>
     invoke<void>('save_raw_config', { serverId, content }),
