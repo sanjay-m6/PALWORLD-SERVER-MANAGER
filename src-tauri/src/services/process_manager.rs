@@ -291,19 +291,18 @@ impl ProcessManager {
             log::info!("[PROCESS] Spawning PalServer on Windows via: {}", ps_cmd);
 
             let mut cmd = Command::new("powershell");
-            cmd.args(["-NoProfile", "-Command", &ps_cmd]);
+            cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_cmd]);
             cmd.creation_flags(CREATE_NO_WINDOW);
             cmd.stdout(std::process::Stdio::piped());
             cmd.stderr(std::process::Stdio::piped());
 
             let mut child = cmd.spawn().context("Failed to spawn PalServer via PowerShell")?;
             
-            // Read stdout to get the PID. We only read a small buffer and do not read to EOF
-            // because the spawned process might inherit the stdout/stderr handles, causing cmd.output() to block forever.
+            // Read stdout to get the PID. We only read a small buffer to avoid blocking handles
             let mut stdout_str = String::new();
             if let Some(mut stdout) = child.stdout.take() {
                 use std::io::Read;
-                let mut buf = [0u8; 64];
+                let mut buf = [0u8; 512];
                 if let Ok(n) = stdout.read(&mut buf) {
                     stdout_str = String::from_utf8_lossy(&buf[..n]).trim().to_string();
                 }
@@ -312,7 +311,12 @@ impl ProcessManager {
             // Wait for the powershell wrapper process to exit (which it should do immediately)
             let status = child.wait().context("Failed to wait for PowerShell process")?;
             if status.success() {
-                if let Ok(p) = stdout_str.parse::<u32>() {
+                // Parse PID cleanly by searching output lines for the first valid integer
+                let parsed_pid = stdout_str
+                    .lines()
+                    .find_map(|line| line.trim().parse::<u32>().ok());
+
+                if let Some(p) = parsed_pid {
                     p
                 } else {
                     anyhow::bail!("Failed to parse PID from PowerShell output: '{}'", stdout_str);
@@ -399,15 +403,15 @@ impl ProcessManager {
         let app_handle_clone = self.app_handle.clone();
         tauri::async_runtime::spawn(async move {
             if let Some(state) = app_handle_clone.try_state::<crate::AppState>() {
-                let server_name = {
-                    if let Ok(db) = state.db.lock() {
-                        db.get_all_servers().unwrap_or_default().into_iter()
-                            .find(|s| s.id == server_id)
-                            .map(|s| s.name)
-                            .unwrap_or_else(|| format!("Server #{}", server_id))
-                    } else {
-                        format!("Server #{}", server_id)
-                    }
+                let server_name = match state.db.lock() {
+                    Ok(db) => db
+                        .get_all_servers()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|s| s.id == server_id)
+                        .map(|s| s.name)
+                        .unwrap_or_else(|| format!("Server #{}", server_id)),
+                    Err(_) => format!("Server #{}", server_id),
                 };
                 let _ = crate::commands::discord::send_discord_notification(
                     state,
@@ -449,28 +453,28 @@ impl ProcessManager {
         {
             // Try graceful shutdown without elevation first (works if target server has same privileges)
             let _ = Command::new("taskkill")
-                .args(["/PID", &pid.to_string()])
+                .args(["/T", "/PID", &pid.to_string()])
                 .creation_flags(CREATE_NO_WINDOW)
                 .output();
 
             // Wait a moment for graceful shutdown
-            std::thread::sleep(std::time::Duration::from_secs(3));
+            std::thread::sleep(std::time::Duration::from_secs(2));
 
-            // Force kill without elevation if still running
+            // Force kill tree without elevation if still running
             if self.is_process_alive(pid) {
                 let _ = Command::new("taskkill")
-                    .args(["/F", "/PID", &pid.to_string()])
+                    .args(["/F", "/T", "/PID", &pid.to_string()])
                     .creation_flags(CREATE_NO_WINDOW)
                     .output();
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
 
-            // Fallback to elevated force kill only if still alive and app is not elevated
+            // Fallback to elevated force kill tree only if still alive and app is not elevated
             if self.is_process_alive(pid) && !is_app_elevated() {
                 log::warn!("[PROCESS] Process still alive. Attempting elevated taskkill for PID {}", pid);
-                let ps_cmd = format!("Start-Process taskkill -ArgumentList '/F', '/PID', '{}' -Verb RunAs -WindowStyle Hidden", pid);
+                let ps_cmd = format!("Start-Process taskkill -ArgumentList '/F', '/T', '/PID', '{}' -Verb RunAs -WindowStyle Hidden", pid);
                 let _ = Command::new("powershell")
-                    .args(["-NoProfile", "-Command", &ps_cmd])
+                    .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
                     .creation_flags(CREATE_NO_WINDOW)
                     .output();
                 std::thread::sleep(std::time::Duration::from_secs(2));
@@ -527,15 +531,15 @@ impl ProcessManager {
         let reason_str = reason.to_string();
         tauri::async_runtime::spawn(async move {
             if let Some(state) = app_handle_clone.try_state::<crate::AppState>() {
-                let server_name = {
-                    if let Ok(db) = state.db.lock() {
-                        db.get_all_servers().unwrap_or_default().into_iter()
-                            .find(|s| s.id == server_id)
-                            .map(|s| s.name)
-                            .unwrap_or_else(|| format!("Server #{}", server_id))
-                    } else {
-                        format!("Server #{}", server_id)
-                    }
+                let server_name = match state.db.lock() {
+                    Ok(db) => db
+                        .get_all_servers()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|s| s.id == server_id)
+                        .map(|s| s.name)
+                        .unwrap_or_else(|| format!("Server #{}", server_id)),
+                    Err(_) => format!("Server #{}", server_id),
                 };
                 let msg = format!("Palworld server has been stopped. Reason: {}.", reason_str);
                 let _ = crate::commands::discord::send_discord_notification(
@@ -636,12 +640,14 @@ impl ProcessManager {
     }
 
     /// Spawn a background task to monitor for crashes
-    fn spawn_crash_monitor(&self, server_id: i64, pid: u32) {
+    fn spawn_crash_monitor(&self, server_id: i64, initial_pid: u32) {
         let processes = self.processes.clone();
         let app_handle = self.app_handle.clone();
         let crash_history = self.crash_history.clone();
 
         std::thread::spawn(move || {
+            let mut pid = initial_pid;
+
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(3));
 
@@ -657,9 +663,31 @@ impl ProcessManager {
                     return;
                 }
 
-                // Check if process is still alive using the robust, native check
+                // Check if process is still alive using native check + fallback PID auto-resolution
                 let is_alive = if let Some(state) = app_handle.try_state::<crate::AppState>() {
-                    state.process_manager.is_process_alive(pid)
+                    if state.process_manager.is_process_alive(pid) {
+                        true
+                    } else if let Ok(db) = state.db.lock() {
+                        if let Ok(install_path) = db.get_server_install_path(server_id) {
+                            if let Some(actual_pid) = crate::services::server_lifecycle::find_os_process_for_install_path(&state, &install_path) {
+                                log::info!("[PROCESS] Auto-resolved running server PID for server {} from {} to {}", server_id, pid, actual_pid);
+                                pid = actual_pid;
+                                {
+                                    let mut procs = processes.lock().unwrap();
+                                    if let Some(tracked) = procs.get_mut(&server_id) {
+                                        tracked.pid = actual_pid;
+                                    }
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
                 } else {
                     false
                 };
@@ -724,15 +752,15 @@ impl ProcessManager {
                             if let Ok(db) = state.db.lock() {
                                 let _ = db.update_server_status(server_id, "crashed");
                             }
-                            let server_name = {
-                                if let Ok(db) = state.db.lock() {
-                                    db.get_all_servers().unwrap_or_default().into_iter()
-                                        .find(|s| s.id == server_id)
-                                        .map(|s| s.name)
-                                        .unwrap_or_else(|| format!("Server #{}", server_id))
-                                } else {
-                                    format!("Server #{}", server_id)
-                                }
+                            let server_name = match state.db.lock() {
+                                Ok(db) => db
+                                    .get_all_servers()
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .find(|s| s.id == server_id)
+                                    .map(|s| s.name)
+                                    .unwrap_or_else(|| format!("Server #{}", server_id)),
+                                Err(_) => format!("Server #{}", server_id),
                             };
                             let _ = crate::commands::discord::send_discord_notification(
                                 state.clone(),

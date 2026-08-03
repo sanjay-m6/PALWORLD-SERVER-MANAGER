@@ -1,4 +1,4 @@
-import { expect } from '@wdio/globals';
+const { expect } = require('@wdio/globals');
 
 // Regression test for the exact bug found and fixed this session: submitting the
 // create-server form got stuck showing "Saving..." forever, because the auto-install

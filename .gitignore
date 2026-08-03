@@ -27,6 +27,7 @@ Cargo.lock
 # Editor / System files
 .vscode
 !.vscode/extensions.json
+!.vscode/settings.json
 .idea/
 *.suo
 *.ntvs*
@@ -49,6 +50,7 @@ desktop.ini
 /steamcmd/
 /PalServer/
 /servers/
+e2e/driver/
 
 # Tauri Updater Keys
 *.key

@@ -463,7 +463,7 @@ export const Sidebar: React.FC = () => {
                   <span className="text-[8px] text-dark-600 font-bold uppercase tracking-wider">Prod</span>
                 </div>
                 <button
-                  onClick={() => window.open('https://discord.gg/gSNpPXhecV', '_blank')}
+                  onClick={() => tauriCommands.openUrl('https://discord.gg/gSNpPXhecV')}
                   className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#5865F2]/10 hover:bg-[#5865F2]/20 border border-[#5865F2]/20 text-[#5865F2] hover:text-[#7289da] text-[8px] font-black uppercase tracking-wider transition-all duration-200 shadow-md shadow-[#5865F2]/5 hover:scale-[1.03] active:scale-95"
                   title="Join our Discord"
                 >
@@ -475,7 +475,7 @@ export const Sidebar: React.FC = () => {
           ) : (
             <div className="flex flex-col items-center py-3 gap-2">
               <button
-                onClick={() => window.open('https://discord.gg/gSNpPXhecV', '_blank')}
+                onClick={() => tauriCommands.openUrl('https://discord.gg/gSNpPXhecV')}
                 className="flex items-center justify-center p-1.5 rounded-lg text-[#5865F2] hover:bg-[#5865F2]/10 transition-all hover:scale-110 active:scale-95 has-tooltip relative"
                 title="Join our Discord"
               >

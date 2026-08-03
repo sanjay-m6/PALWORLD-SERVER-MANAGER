@@ -176,6 +176,15 @@ export const tauriCommands = {
   downloadCurseForgeModViaApi: (serverId: number, modId: number, apiKey: string, isLogicMod: boolean) =>
     invoke<void>('download_curseforge_mod_via_api', { serverId, modId, apiKey, isLogicMod }),
 
+  // Utility commands
+  openUrl: async (url: string) => {
+    try {
+      await invoke('plugin:opener|open_url', { url });
+    } catch {
+      window.open(url, '_blank');
+    }
+  },
+
   // Scheduler commands
   getTasks: (serverId: number) => invoke<any[]>('get_tasks', { serverId }),
   createTask: (serverId: number, taskName: string, taskType: string, cronExpression: string) =>

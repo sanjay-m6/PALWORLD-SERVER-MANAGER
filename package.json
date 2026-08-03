@@ -1,7 +1,7 @@
 {
   "name": "palworld-server-manager",
   "private": true,
-  "version": "1.8.0",
+  "version": "1.9.0",
   "author": "Sanjay",
   "license": "Apache-2.0",
   "description": "Palworld Server Manager - Professional Dedicated Server Management",
@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",
-    "test:e2e": "xvfb-run -a wdio run e2e/wdio.conf.js",
+    "test:e2e": "wdio run e2e/wdio.conf.js",
     "test:e2e:local": "wdio run e2e/wdio.conf.js"
   },
   "dependencies": {
@@ -31,7 +31,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-hot-toast": "^2.6.0",
-    "react-router-dom": "^7.11.0",
+    "react-router-dom": "^8.3.0",
     "recharts": "^3.10.1",
     "tailwind-merge": "^3.6.0",
     "zustand": "^5.0.14"
@@ -53,10 +53,10 @@
     "@wdio/spec-reporter": "^9.29.1",
     "autoprefixer": "^10.4.19",
     "cross-env": "^10.1.0",
-    "eslint": "^8.57.0",
+    "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.3",
-    "jsdom": "^30.0.1",
+    "jsdom": "^26.1.0",
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.18",
     "typescript": "~5.6.2",
@@ -65,6 +65,7 @@
     "webdriverio": "^9.30.0"
   },
   "overrides": {
-    "@tauri-apps/api": "~2.11.1"
+    "@tauri-apps/api": "~2.11.1",
+    "serialize-javascript": "^7.0.5"
   }
 }

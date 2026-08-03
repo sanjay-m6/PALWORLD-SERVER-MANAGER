@@ -258,14 +258,20 @@ impl ServerLifecycleService {
         }
         kill_stray_processes_for_install_path(state, &install_path);
 
-        // Confirm the process is actually gone before declaring victory -- taskkill/
-        // SIGKILL calls are best-effort and their results were previously discarded,
-        // meaning a failed kill would still get reported to the DB (and the user) as
-        // "stopped" while the process kept running, invisibly, holding its ports.
-        let confirmed_stopped = match pid_before {
-            Some(pid) => !state.process_manager.is_process_alive(pid),
-            None => true,
-        };
+        // Confirm the process is actually gone before declaring victory.
+        // Wait up to 8 seconds (16 x 500ms) to allow process exit & file flushing to complete cleanly.
+        let mut confirmed_stopped = false;
+        if let Some(pid) = pid_before {
+            for _ in 0..16 {
+                if !state.process_manager.is_process_alive(pid) {
+                    confirmed_stopped = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        } else {
+            confirmed_stopped = true;
+        }
 
         let db = state.db.lock().map_err(|e| e.to_string())?;
         if confirmed_stopped {
@@ -298,7 +304,7 @@ pub(crate) fn process_belongs_to_install_path(exe_path: &str, install_path: &str
     exe.starts_with(&install)
 }
 
-fn find_os_process_for_install_path(state: &AppState, install_path: &str) -> Option<u32> {
+pub(crate) fn find_os_process_for_install_path(state: &AppState, install_path: &str) -> Option<u32> {
     let install_path_lower = install_path.to_lowercase();
     let mut sys = state.sys.lock().ok()?;
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
@@ -335,7 +341,7 @@ pub(crate) fn kill_stray_processes_for_install_path(state: &AppState, install_pa
             {
                 use std::os::windows::process::CommandExt;
                 let _ = std::process::Command::new("taskkill")
-                    .args(["/F", "/PID", &pid.to_string()])
+                    .args(["/F", "/T", "/PID", &pid.to_string()])
                     .creation_flags(0x08000000) // CREATE_NO_WINDOW
                     .output();
             }

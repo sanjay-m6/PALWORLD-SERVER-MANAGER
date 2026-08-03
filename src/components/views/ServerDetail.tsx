@@ -289,12 +289,15 @@ export const ServerDetail: React.FC = () => {
   const handleStart = async () => {
     checkModCompatibilityAndRun(async () => {
       try {
+        setServers(servers.map((s) => s.id === server.id ? { ...s, status: 'starting' } : s));
         await tauriCommands.startServer(server.id);
         showNotification('success', 'Server starting...');
         const updated = await tauriCommands.getServers();
         setServers(updated);
       } catch (e: any) {
         showNotification('error', `Start failed: ${e}`);
+        const updated = await tauriCommands.getServers();
+        setServers(updated);
       }
     });
   };
@@ -305,24 +308,30 @@ export const ServerDetail: React.FC = () => {
 
   const executeStop = async () => {
     try {
+      setServers(servers.map((s) => s.id === server.id ? { ...s, status: 'stopping' } : s));
       await tauriCommands.stopServer(server.id, false);
-      showNotification('success', 'Server stopped');
+      showNotification('success', 'Server stopping...');
       const updated = await tauriCommands.getServers();
       setServers(updated);
     } catch (e: any) {
       showNotification('error', `Stop failed: ${e}`);
+      const updated = await tauriCommands.getServers();
+      setServers(updated);
     }
   };
 
   const handleRestart = async () => {
     checkModCompatibilityAndRun(async () => {
       try {
+        setServers(servers.map((s) => s.id === server.id ? { ...s, status: 'restarting' } : s));
         await tauriCommands.restartServer(server.id);
         showNotification('success', 'Server restarting...');
         const updated = await tauriCommands.getServers();
         setServers(updated);
       } catch (e: any) {
         showNotification('error', `Restart failed: ${e}`);
+        const updated = await tauriCommands.getServers();
+        setServers(updated);
       }
     });
   };
@@ -1582,27 +1591,7 @@ const OverviewTab: React.FC<{
         </div>
       )}
 
-      {server.status === 'crashed' && !server.isRemote && (
-        <div className="glass-card p-5 border border-error-500/25 bg-error-500/5 rounded-xl flex flex-col md:flex-row items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <span className="w-8 h-8 rounded-full bg-error-500/10 border border-error-500/20 text-error-400 flex items-center justify-center shrink-0">
-              ⚠️
-            </span>
-            <div className="space-y-1">
-              <h4 className="text-xs font-bold text-error-400 uppercase tracking-wider">Server Crash Detected</h4>
-              <p className="text-xs text-dark-400 leading-relaxed">
-                The server has crashed or failed to start. Deleting cached logs, crash dumps, and SteamCMD cache files can resolve file locking conflicts, recover disk space, and prevent crash-loops.
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClearCache}
-            className="w-full md:w-auto bg-gradient-to-r from-warning-600 to-amber-500 hover:from-warning-500 hover:to-amber-400 text-white rounded-lg px-4 py-2.5 text-xs font-black uppercase tracking-wider shadow-lg shadow-warning-950/20 active:scale-95 transition-all shrink-0"
-          >
-            Clear Cache & Fix
-          </button>
-        </div>
-      )}
+
 
       {/* SteamCMD Installation Panel */}
       {!isActive && (

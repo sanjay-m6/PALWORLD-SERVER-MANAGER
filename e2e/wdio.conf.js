@@ -19,13 +19,19 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Debug build by default -- much faster to compile locally than the LTO'd release
 // profile. Override with E2E_BINARY to point at a release build (e.g. in CI right
 // before shipping) if you want to validate the actual release artifact instead.
-const defaultBinary = path.resolve(__dirname, '../src-tauri/target/debug/palworld-server-manager');
+const defaultBinary = path.resolve(__dirname, `../src-tauri/target/debug/palworld-server-manager${process.platform === 'win32' ? '.exe' : ''}`);
 const binaryPath = process.env.E2E_BINARY || defaultBinary;
 
 let tauriDriver;
 
 export const config = {
-  specs: ['./e2e/specs/**/*.e2e.js'],
+  autoCompileOpts: {
+    autoCompile: false
+  },
+  hostname: '127.0.0.1',
+  port: 4444,
+  path: '/',
+  specs: ['./specs/*.e2e.cjs'],
   maxInstances: 1,
   capabilities: [
     {
@@ -56,13 +62,25 @@ export const config = {
   },
 
   // tauri-driver proxies WebDriver requests to the native webview driver
-  // (WebKitWebDriver on Linux). It must be running before a session starts.
+  // (msedgedriver on Windows, WebKitWebDriver on Linux). It must be running before a session starts.
   beforeSession: () => {
+    const cargoBin = path.resolve(process.env.USERPROFILE || process.env.HOME || '', '.cargo/bin');
+    const localDriverPath = path.resolve(__dirname, 'driver');
+    const wingetEdgeDriverPath = path.resolve(
+      process.env.LOCALAPPDATA || '',
+      'Microsoft/WinGet/Packages/Microsoft.EdgeDriver_Microsoft.Winget.Source_8wekyb3d8bbwe'
+    );
+    const env = {
+      ...process.env,
+      PATH: `${localDriverPath};${cargoBin};${wingetEdgeDriverPath};${process.env.PATH || ''}`,
+    };
+
     tauriDriver = spawn('tauri-driver', [], {
+      env,
       stdio: [null, process.stdout, process.stderr],
     });
     // Give tauri-driver a moment to bind its port before WebdriverIO tries to connect.
-    return new Promise((resolve) => setTimeout(resolve, 1000));
+    return new Promise((resolve) => setTimeout(resolve, 2000));
   },
 
   afterSession: () => {

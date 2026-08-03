@@ -86,18 +86,17 @@ jobs:
           releaseBody: |
             ## Palworld Server Manager v__VERSION__
 
-            This release introduces Steam Query Port configuration, process argument handling for query ports, automatic OS status self-healing, and real-time server lifecycle event synchronization.
+            This release introduces Discord Bot bridge integration, full server lifecycle state reflection, cross-browser CSS property fixes, and linter optimization.
 
             ### 🚀 New Features & Improvements
-            - **Configurable Steam Query Port**: Added full support for configuring custom Steam Query Ports (`QueryPort`, default: `27015`). Automatically appends `-queryport=XXXXX` to `PalServer.exe` process launch arguments to prevent port collisions with games like Deadlock.
-            - **Auto & Manual Query Port Allocation**: Integrated Query Port selection in server creation/importing step 2, visual INI config editor, auto port assignment, and dedicated Windows Firewall rules.
-            - **Automatic Server Status Self-Healing**: Implemented automatic OS process checking (`sysinfo`) on server list retrieval. Mismatched or orphaned process statuses in database are self-healed and synced in real-time.
-            - **Reactive Server Lifecycle Listener**: Registered a global event listener for `server-lifecycle` events in the frontend, ensuring instant state reflection when servers start, stop, or crash.
-            - **High-Frequency Process Crash Monitor**: Optimized crash monitoring cycle to 3-second intervals for rapid crash feedback.
+            - **Discord Bot Bridge Integration**: Full integration of Discord Bot bridge (`DiscordBridgeService`) with backend Tauri commands, UI controls, cross-chat messaging, and multi-server status reporting.
+            - **Reactive Server Lifecycle Overlay & Synchronization**: Instant state reflection when servers start, stop, or crash with dedicated visual feedback.
+            - **Tailwind & Linter Optimization**: Configured `.vscode/settings.json` for Tailwind CSS custom `@tailwind` and `@apply` at-rules.
+            - **Cross-Browser CSS Compatibility**: Added standard `background-clip: text;` property alongside vendor prefixes in global styles.
 
             ### 🐛 Bug Fixes
-            - **Offline Status Out-of-Sync Fix**: Resolved issues where servers could remain marked as ONLINE in the UI even after the game server process was terminated or crashed.
-            - **Query Port Firewall & Collision Resolution**: Resolved query port binding conflicts and ensured Windows Defender Firewall UDP rules are automatically added for Query Ports.
+            - **CSS Linter & Syntax Clean-up**: Fixed unknown `@tailwind` and `@apply` at-rule warnings and CSS vendor prefix compatibility issues in `globals.css`.
+            - **Server Process Status Sync**: Ensured real-time state synchronization across frontend and backend services.
 
             ---
             _Developed by Sanjay._

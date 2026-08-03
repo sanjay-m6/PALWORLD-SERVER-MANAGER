@@ -199,6 +199,15 @@ export const SettingsView: React.FC = () => {
     }
   }, []);
 
+  const handleRollback = useCallback(async (rel: Release) => {
+    try {
+      showNotification('info', `Opening release ${rel.tag_name} download page...`);
+      await tauriCommands.openUrl(rel.html_url);
+    } catch (e: any) {
+      showNotification('error', `Failed to open release link: ${e}`);
+    }
+  }, [showNotification]);
+
   useEffect(() => {
     fetchVersions();
   }, [fetchVersions]);
@@ -443,7 +452,7 @@ export const SettingsView: React.FC = () => {
                             )}
                           </div>
                           <button
-                            onClick={() => window.open(rel.html_url, '_blank')}
+                            onClick={() => handleRollback(rel)}
                             className={`text-[10px] px-2.5 py-1 rounded transition-all font-semibold ${
                               isCurrent
                                 ? 'bg-dark-800 text-dark-500 cursor-default pointer-events-none'
@@ -615,7 +624,7 @@ export const SettingsView: React.FC = () => {
           </div>
 
           <button
-            onClick={() => window.open('https://discord.gg/gSNpPXhecV', '_blank')}
+            onClick={() => tauriCommands.openUrl('https://discord.gg/gSNpPXhecV')}
             className="w-full bg-[#5865F2]/10 border border-[#5865F2]/20 hover:bg-[#5865F2]/20 text-[#5865F2] hover:text-[#7289da] rounded-lg py-2.5 text-xs font-semibold transition-all mt-4 flex items-center justify-center gap-2"
           >
             <svg viewBox="0 0 127.14 96.36" fill="currentColor" className="w-4 h-4">

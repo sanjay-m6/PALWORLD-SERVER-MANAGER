@@ -1,4 +1,4 @@
-import { expect } from '@wdio/globals';
+const { expect } = require('@wdio/globals');
 
 // The baseline smoke test: does the app actually come up to a usable state, or does
 // it white-screen? This is exactly the failure mode found by hand earlier -- a

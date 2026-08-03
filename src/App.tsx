@@ -13,6 +13,7 @@ import { useAppStore } from './stores/useAppStore';
 import { setupEventListeners, tauriCommands, fetchAppVersion } from './lib/tauri';
 import { RunningPal } from './components/ui/RunningPal';
 import { BackgroundSlideshow } from './components/ui/BackgroundSlideshow';
+import { ServerLifecycleOverlay } from './components/ui/ServerLifecycleOverlay';
 
 const App: React.FC = () => {
   const { currentView, setServers, setAppVersion } = useAppStore();
@@ -180,11 +181,12 @@ const App: React.FC = () => {
         </main>
       </div>
 
-      {/* Toast Notifications */}
+      {/* Toast Notifications & Lifecycle Overlays */}
       <Notification />
       <DonationAlert />
       <UpdateOverlay />
       <ServerUpdatePopup />
+      <ServerLifecycleOverlay />
     </div>
   );
 };
