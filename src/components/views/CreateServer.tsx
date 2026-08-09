@@ -553,7 +553,7 @@ export const CreateServer: React.FC = () => {
                       }}
                       className="bg-primary-500/10 hover:bg-primary-500/20 text-primary-400 border border-primary-500/25 px-2.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all duration-200 active:scale-95 whitespace-nowrap"
                     >
-                      Assign
+                      Auto-Pick
                     </button>
                   )}
                 </div>
@@ -582,7 +582,7 @@ export const CreateServer: React.FC = () => {
                       }}
                       className="bg-primary-500/10 hover:bg-primary-500/20 text-primary-400 border border-primary-500/25 px-2.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all duration-200 active:scale-95 whitespace-nowrap"
                     >
-                      Assign
+                      Auto-Pick
                     </button>
                   )}
                 </div>
@@ -611,7 +611,7 @@ export const CreateServer: React.FC = () => {
                       }}
                       className="bg-primary-500/10 hover:bg-primary-500/20 text-primary-400 border border-primary-500/25 px-2.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all duration-200 active:scale-95 whitespace-nowrap"
                     >
-                      Assign
+                      Auto-Pick
                     </button>
                   )}
                 </div>
@@ -640,7 +640,7 @@ export const CreateServer: React.FC = () => {
                       }}
                       className="bg-primary-500/10 hover:bg-primary-500/20 text-primary-400 border border-primary-500/25 px-2.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all duration-200 active:scale-95 whitespace-nowrap"
                     >
-                      Assign
+                      Auto-Pick
                     </button>
                   )}
                 </div>

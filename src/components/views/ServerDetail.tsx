@@ -15,6 +15,7 @@ import { DiscordTab } from '../tabs/DiscordTab';
 import { CustomSelect } from '../ui/CustomSelect';
 import { RunningPal } from '../ui/RunningPal';
 import { PerformanceChart } from '../ui/PerformanceChart';
+import { useInstallPipelineVisibility } from '../../hooks/useInstallPipelineVisibility';
 
 // SVG Icons for Tabs
 const OverviewIcon = () => (
@@ -400,12 +401,15 @@ export const ServerDetail: React.FC = () => {
   const handleConfirmDelete = async () => {
     setIsDeleteModalOpen(false);
     try {
-      await tauriCommands.deleteServer(
+      const backupPath = await tauriCommands.deleteServer(
         server.id,
         server.isRemote ? false : backupFirst,
         server.isRemote ? false : deleteFiles
       );
-      showNotification('success', server.isRemote ? 'Server connection removed' : deleteFiles ? 'Server and installation files deleted' : 'Server profile deleted');
+      const baseMessage = server.isRemote ? 'Server connection removed' : deleteFiles ? 'Server and installation files deleted' : 'Server profile deleted';
+      // This backup can no longer be tracked or found through the app once its
+      // server is gone -- the file path is the only remaining record of it existing.
+      showNotification('success', backupPath ? `${baseMessage}. Safety backup saved to: ${backupPath}` : baseMessage);
       const updated = await tauriCommands.getServers();
       setServers(updated);
       setCurrentView('dashboard');
@@ -1041,9 +1045,7 @@ const OverviewTab: React.FC<{
   const [isInstalled, setIsInstalled] = useState<boolean | null>(null);
   const [extendedInfo, setExtendedInfo] = useState<any>(null);
   const [isLoadingDetails, setIsLoadingDetails] = useState(true);
-  const [showCompletionModal, setShowCompletionModal] = useState(false);
   const [selectedBranch, setSelectedBranch] = useState(server.branch || 'public');
-  const [forceShowInstallDashboard, setForceShowInstallDashboard] = useState(false);
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(false);
   const [autoUpdateCountdown, setAutoUpdateCountdown] = useState(10);
   const [autoUpdateBackup, setAutoUpdateBackup] = useState(true);
@@ -1264,27 +1266,16 @@ const OverviewTab: React.FC<{
     }
   }, [installState.elapsedSeconds, installState.isInstalling]);
 
-  // Detect when installation finishes to show the modal
-  const lastInstallStage = useRef(installState.stage);
-  useEffect(() => {
-    if (lastInstallStage.current !== 'completed' && installState.stage === 'completed') {
-      setShowCompletionModal(true);
-      fetchDetails();
-    }
-    lastInstallStage.current = installState.stage;
-  }, [installState.stage, fetchDetails]);
-
-  // Auto-open installation dashboard overlay when install is active
-  useEffect(() => {
-    if (installState.isInstalling) {
-      setForceShowInstallDashboard(true);
-    }
-  }, [installState.isInstalling]);
-
-  const dismissCompletionModal = () => {
-    setShowCompletionModal(false);
-    setInstallState(server.id, { stage: 'Preparing' as any, status: '' });
-  };
+  // Dashboard/completion-popup visibility, driven purely by installState transitions.
+  // See useInstallPipelineVisibility for the bug this used to have (dismissing the
+  // completion popup left the dashboard stuck open with a corrupted stage/progress
+  // combination).
+  const {
+    showDashboard: forceShowInstallDashboard,
+    showCompletionModal,
+    dismissCompletionModal,
+    dismissDashboard,
+  } = useInstallPipelineVisibility(installState, fetchDetails);
 
   const handleWipeSaves = async () => {
     if (wipeConfirmText !== 'WIPE') return;
@@ -2142,7 +2133,7 @@ const OverviewTab: React.FC<{
                           </button>
                         ) : (
                           <button
-                            onClick={() => setForceShowInstallDashboard(false)}
+                            onClick={dismissDashboard}
                             className="mt-2 text-[10px] font-bold text-success-400 hover:text-success-300 bg-success-500/5 hover:bg-success-500/10 border border-success-500/20 rounded px-2.5 py-1 uppercase tracking-wider active:scale-95 transition-all"
                           >
                             Dismiss Dashboard

@@ -6,6 +6,18 @@ use crate::services::config_generator::ConfigGenerator;
 use tauri::{State, Manager};
 use crate::services::process_manager::StopReason;
 
+/// A server whose current status is one `ServerLifecycleService` is already actively
+/// driving (currently just "stopping" -- a restart's stop phase passes through this
+/// same status too) must never be touched by self-heal/adopt reconciliation.
+/// `ServerLifecycleService` can untrack a process a few seconds before the real OS
+/// process actually exits (e.g. during a graceful RCON/REST save-and-shutdown), and
+/// self-heal re-adopting it during that window spawns a fresh crash monitor with no
+/// memory that the stop was intentional -- which then reports the process's real,
+/// expected exit moments later as a crash and can trigger auto-restart.
+fn self_heal_should_skip(status: &str) -> bool {
+    status == "stopping"
+}
+
 #[tauri::command]
 pub async fn get_servers(state: State<'_, AppState>) -> Result<Vec<Server>, String> {
     // Synchronize and self-heal server statuses against actual OS process state before returning
@@ -16,26 +28,47 @@ pub async fn get_servers(state: State<'_, AppState>) -> Result<Vec<Server>, Stri
         };
 
         if !servers_to_check.is_empty() {
-            let mut sys = state.sys.lock().map_err(|e| e.to_string())?;
-            sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+            // The actual full-system process scan is a genuinely slow, syscall-heavy
+            // operation -- this command is polled every few seconds by the UI, so
+            // running it directly on this (limited) async worker thread was a real
+            // contributor to Tokio worker-thread starvation under load (see
+            // AppState.sys's doc comment). Do the scan on the blocking-pool instead,
+            // then handle the DB/tracking side effects back here as before.
+            let sys_arc = state.sys.clone();
+            let candidates: Vec<(i64, String)> = servers_to_check.iter()
+                .filter(|s| !s.is_remote && !self_heal_should_skip(&s.status.to_string()))
+                .map(|s| (s.id, s.install_path.to_string_lossy().to_lowercase()))
+                .collect();
+
+            let os_pids: std::collections::HashMap<i64, Option<u32>> = tokio::task::spawn_blocking(move || {
+                let mut sys = sys_arc.lock().unwrap();
+                sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+                candidates.into_iter().map(|(id, install_path_lower)| {
+                    let os_pid = sys.processes().values().find_map(|p| {
+                        let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
+                        let name = p.name().to_string_lossy().to_lowercase();
+                        if (name.contains("palserver") || exe_path.contains("palserver"))
+                            && crate::services::server_lifecycle::process_belongs_to_install_path(&exe_path, &install_path_lower) {
+                            Some(p.pid().as_u32())
+                        } else {
+                            None
+                        }
+                    });
+                    (id, os_pid)
+                }).collect()
+            }).await.map_err(|e| e.to_string())?;
 
             for server in servers_to_check {
                 if server.is_remote {
                     continue;
                 }
 
-                let is_tracked = state.process_manager.is_server_running(server.id);
-                let install_path_lower = server.install_path.to_string_lossy().to_lowercase();
+                if self_heal_should_skip(&server.status.to_string()) {
+                    continue;
+                }
 
-                let os_pid = sys.processes().values().find_map(|p| {
-                    let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
-                    let name = p.name().to_string_lossy().to_lowercase();
-                    if (name.contains("palserver") || exe_path.contains("palserver")) && exe_path.contains(&install_path_lower) {
-                        Some(p.pid().as_u32())
-                    } else {
-                        None
-                    }
-                });
+                let is_tracked = state.process_manager.is_server_running(server.id);
+                let os_pid = os_pids.get(&server.id).copied().flatten();
 
                 if !is_tracked {
                     if let Some(pid_val) = os_pid {
@@ -224,7 +257,7 @@ pub async fn delete_server(
     server_id: i64,
     backup_first: bool,
     delete_files: bool,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let install_path = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         match db.get_server_install_path(server_id) {
@@ -233,7 +266,7 @@ pub async fn delete_server(
                 if e.contains("Query returned no rows") || e.contains("Server not found") {
                     // Server already deleted or not in database, return success to clear UI state
                     log::warn!("[SERVER] delete_server called for server_id {} which is not in the database", server_id);
-                    return Ok(());
+                    return Ok(None);
                 }
                 return Err(e);
             }
@@ -245,23 +278,40 @@ pub async fn delete_server(
         let _ = state.lifecycle.stop(&state.app_handle.clone(), &state, server_id, StopReason::UserAction, true).await;
     }
     // Also force-kill any remaining/orphaned processes for this server path to release file handles
-    crate::services::server_lifecycle::kill_stray_processes_for_install_path(&state, &install_path);
-    std::thread::sleep(std::time::Duration::from_secs(2));
+    crate::services::server_lifecycle::kill_stray_processes_for_install_path(&state, &install_path).await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
 
-    // Optionally backup before deletion
-    if backup_first {
+    // Optionally backup before deletion. Deliberately NOT registered in the `backups`
+    // table: that table's server_id column is ON DELETE CASCADE, so a row inserted
+    // here would just be wiped out again the moment db.delete_server() runs below --
+    // along with every OTHER backup this server ever had, since the cascade doesn't
+    // discriminate by backup_type. (That's a real gap -- deleting a server currently
+    // orphans all of its backup .zip files on disk, invisible to the app from then on
+    // -- but changing that cascade behavior is a bigger schema decision than this
+    // pre-delete safety net warrants on its own.) Instead, hand the path straight back
+    // to the caller so it's surfaced immediately, since it can't be discovered through
+    // the UI afterward.
+    let backup_path = if backup_first {
         let app_dir = state.app_handle.path().app_data_dir()
             .map_err(|e| format!("Failed to get app dir: {}", e))?;
         let backup_dir = app_dir.join("backups").join(server_id.to_string());
+        let metadata_json = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.get_server_metadata_json(server_id).ok()
+        };
 
-        crate::services::backup_service::BackupService::create_backup(
+        let (path, _size) = crate::services::backup_service::BackupService::create_backup(
             &install_path,
             backup_dir.to_str().unwrap_or(""),
             Some("pre_delete"),
             true,
             true,
+            metadata_json.as_deref(),
         )?;
-    }
+        Some(path.to_string_lossy().to_string())
+    } else {
+        None
+    };
 
     // Delete actual server directory from local machine if requested
     // This is done BEFORE database deletion so that if it fails, the database record
@@ -281,7 +331,7 @@ pub async fn delete_server(
         db.delete_server(server_id)?;
     }
 
-    Ok(())
+    Ok(backup_path)
 }
 
 #[tauri::command]
@@ -353,9 +403,10 @@ pub async fn get_server_status(
         }))
     } else {
         let mut is_running = state.process_manager.is_server_running(server_id);
-        
-        // If not tracked by ProcessManager, check if it's running on the OS and adopt it
-        if !is_running {
+
+        // If not tracked by ProcessManager, check if it's running on the OS and adopt
+        // it -- but never while a stop is in-flight (see self_heal_should_skip above).
+        if !is_running && !self_heal_should_skip(&status) {
             if let Ok((install_path, admin_password)) = (|| -> Result<(String, String), String> {
                 let db = state.db.lock().map_err(|e| e.to_string())?;
                 let conn = db.get_connection()?;
@@ -366,19 +417,26 @@ pub async fn get_server_status(
                 ).map_err(|e| e.to_string())
             })() {
                 let install_path_lower = install_path.to_lowercase();
-                let mut os_pid = None;
-                if let Ok(mut sys) = state.sys.lock() {
+                // Offloaded to the blocking pool -- see get_servers()'s equivalent
+                // scan and AppState.sys's doc comment for why this matters: this
+                // command is polled every couple of seconds while a server is
+                // selected, and the full-system scan is genuinely slow.
+                let sys_arc = state.sys.clone();
+                let os_pid = tokio::task::spawn_blocking(move || {
+                    let mut sys = sys_arc.lock().ok()?;
                     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-                    for (pid, p) in sys.processes() {
+                    sys.processes().iter().find_map(|(pid, p)| {
                         let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
                         let name = p.name().to_string_lossy().to_lowercase();
-                        if (name.contains("palserver") || exe_path.contains("palserver")) && exe_path.contains(&install_path_lower) {
-                            os_pid = Some(pid.as_u32());
-                            break;
+                        if (name.contains("palserver") || exe_path.contains("palserver"))
+                            && crate::services::server_lifecycle::process_belongs_to_install_path(&exe_path, &install_path_lower) {
+                            Some(pid.as_u32())
+                        } else {
+                            None
                         }
-                    }
-                }
-                
+                    })
+                }).await.unwrap_or(None);
+
                 if let Some(pid_val) = os_pid {
                     log::info!("[PROCESS] Recovered orphaned server process on OS for server {} with PID {}. Adopting.", server_id, pid_val);
                     state.process_manager.adopt_server_process(server_id, pid_val, &admin_password);
@@ -423,9 +481,11 @@ pub async fn get_server_status(
         let uptime = state.process_manager.get_server_uptime(server_id);
 
         let stats = if let Some(p) = pid {
-            if let Ok(mut sys) = state.sys.lock() {
+            let sys_arc = state.sys.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut sys = sys_arc.lock().ok()?;
                 crate::services::system_analyzer::SystemAnalyzer::get_process_stats(&mut sys, p)
-            } else { None }
+            }).await.unwrap_or(None)
         } else { None };
 
         Ok(serde_json::json!({
@@ -695,15 +755,16 @@ pub async fn clear_server_cache(
 
     // Check if the server is running on the OS
     let install_path_lower = install_path.to_lowercase();
-    let is_running_on_system = {
-        let mut sys = state.sys.lock().map_err(|e| e.to_string())?;
+    let sys_arc = state.sys.clone();
+    let is_running_on_system = tokio::task::spawn_blocking(move || {
+        let mut sys = sys_arc.lock().map_err(|e| e.to_string())?;
         sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-        sys.processes().values().any(|p| {
+        Ok::<bool, String>(sys.processes().values().any(|p| {
             let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
             let name = p.name().to_string_lossy().to_lowercase();
             (name.contains("palserver") || exe_path.contains("palserver")) && exe_path.contains(&install_path_lower)
-        })
-    };
+        }))
+    }).await.map_err(|e| e.to_string())??;
     if is_running_on_system {
         return Err("Cannot clear cache while the server is running. Please stop the server first.".to_string());
     }
@@ -904,6 +965,33 @@ pub async fn clone_server(
         .into_iter()
         .find(|s| s.id == id)
         .ok_or_else(|| "Server cloned but not found".to_string())
+}
+
+#[cfg(test)]
+mod self_heal_tests {
+    use super::*;
+
+    #[test]
+    fn test_self_heal_should_skip_a_server_that_is_stopping() {
+        assert!(self_heal_should_skip("stopping"));
+    }
+
+    #[test]
+    fn test_self_heal_should_skip_covers_the_real_status_display_string() {
+        // Guards the actual call site: get_servers() calls this with
+        // server.status.to_string(), so the check must match ServerStatus::Stopping's
+        // real Display output, not just a hand-typed literal that could drift from it.
+        assert!(self_heal_should_skip(&crate::models::ServerStatus::Stopping.to_string()));
+    }
+
+    #[test]
+    fn test_self_heal_does_not_skip_stable_or_other_transitional_statuses() {
+        // Self-heal must still run for every status it's actually meant to correct --
+        // this fix must not become a blanket "never self-heal" regression.
+        for status in ["running", "online", "stopped", "crashed", "starting", "restarting", "updating"] {
+            assert!(!self_heal_should_skip(status), "expected self-heal to run for status '{}'", status);
+        }
+    }
 }
 
 

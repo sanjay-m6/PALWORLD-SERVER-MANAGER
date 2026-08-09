@@ -22,7 +22,16 @@ use tauri::Manager;
 pub struct AppState {
     pub db: Mutex<Database>,
     pub process_manager: ProcessManager,
-    pub sys: Mutex<System>,
+    // Arc, not a plain Mutex, so command handlers can clone it and hand it to
+    // tokio::task::spawn_blocking -- sys.refresh_processes(All, ...) is a genuinely
+    // slow, syscall-heavy full-system scan, and it used to run synchronously,
+    // directly inside async command handlers, all contending for this one lock.
+    // Several of those handlers (get_servers, get_server_status) are polled every
+    // few seconds by the UI; under load this could starve Tokio's (small, fixed-size)
+    // async worker pool, and since Tauri's own window/IPC event handling shares that
+    // same runtime, the effect wasn't limited to those commands -- it could stall
+    // the whole app, including the window's own close button.
+    pub sys: Arc<Mutex<System>>,
     pub app_handle: tauri::AppHandle,
     pub log_watcher: LogWatcherService,
     pub scheduler: Arc<SchedulerService>,
@@ -206,7 +215,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             app.manage(AppState {
                 db: Mutex::new(db),
                 process_manager: ProcessManager::new(app_handle.clone()),
-                sys: Mutex::new(sys),
+                sys: Arc::new(Mutex::new(sys)),
                 app_handle: app_handle.clone(),
                 log_watcher,
                 scheduler: scheduler.clone(),
@@ -219,7 +228,15 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
 
             app.manage(RconState(rcon_service));
 
-            // Start watching logs for already running servers
+            // Start watching logs for servers whose DB status says "running" -- but
+            // verify each one is actually alive on the OS first. Trusting the
+            // persisted status alone meant that if the app was previously closed (or
+            // killed) while a server's status was still "running" in the database --
+            // e.g. after a crash, or after being force-killed while stuck -- every
+            // subsequent launch would spin up a log watcher for it regardless, which
+            // then wastes a full 120s polling for a PalServer.log that will never
+            // appear, before giving up with "Could not find PalServer.log". Reuses the
+            // same sysinfo-based confirmation get_servers()'s self-heal logic uses.
             if let Some(state) = app_handle.try_state::<AppState>() {
                 let running_servers: Vec<(i64, String)> = {
                     if let Ok(db) = state.db.lock() {
@@ -235,9 +252,49 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                         } else { Vec::new() }
                     } else { Vec::new() }
                 };
-                for (server_id, install_path) in running_servers {
-                    log::info!("[STARTUP] Restoring log watcher for running server ID {}", server_id);
-                    state.log_watcher.start_watching(server_id, &install_path);
+                if !running_servers.is_empty() {
+                    let app_handle_for_check = app_handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let Some(state) = app_handle_for_check.try_state::<AppState>() else { return };
+                        let sys_arc = state.sys.clone();
+                        let candidates = running_servers.clone();
+                        let os_pids: std::collections::HashMap<i64, Option<u32>> = tokio::task::spawn_blocking(move || {
+                            let mut sys = sys_arc.lock().unwrap();
+                            sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+                            candidates.into_iter().map(|(id, install_path)| {
+                                let install_path_lower = install_path.to_lowercase();
+                                let os_pid = sys.processes().values().find_map(|p| {
+                                    let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
+                                    let name = p.name().to_string_lossy().to_lowercase();
+                                    if (name.contains("palserver") || exe_path.contains("palserver"))
+                                        && crate::services::server_lifecycle::process_belongs_to_install_path(&exe_path, &install_path_lower) {
+                                        Some(p.pid().as_u32())
+                                    } else {
+                                        None
+                                    }
+                                });
+                                (id, os_pid)
+                            }).collect()
+                        }).await.unwrap_or_default();
+
+                        for (server_id, install_path) in running_servers {
+                            match os_pids.get(&server_id).copied().flatten() {
+                                Some(_pid) => {
+                                    log::info!("[STARTUP] Restoring log watcher for running server ID {}", server_id);
+                                    state.log_watcher.start_watching(server_id, &install_path);
+                                }
+                                None => {
+                                    log::warn!(
+                                        "[STARTUP] Server {} was marked 'running' in the database but no matching process was found on the OS at launch; correcting status to 'stopped'.",
+                                        server_id
+                                    );
+                                    if let Ok(db) = state.db.lock() {
+                                        let _ = db.update_server_status(server_id, "stopped");
+                                    }
+                                }
+                            }
+                        }
+                    });
                 }
             }
 
@@ -310,7 +367,9 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             commands::backup::get_backups,
             commands::backup::restore_backup,
             commands::backup::delete_backup,
+            commands::backup::set_backup_protected,
             commands::backup::export_backup,
+            commands::backup::default_export_extension,
             commands::backup::import_backup,
             commands::backup::export_server_migration,
             commands::backup::import_server_migration,
@@ -346,6 +405,8 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
             commands::system::open_popout_window,
             commands::system::get_server_extended_details,
             commands::system::open_folder,
+            commands::system::log_frontend_debug,
+            commands::system::path_exists,
             commands::system::parse_existing_server_config,
             commands::system::read_pal_mod_settings,
             commands::system::save_pal_mod_settings,

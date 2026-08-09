@@ -135,25 +135,34 @@ impl ServerLifecycleService {
             return Err("Server is already running.".to_string());
         }
 
-        if let Some(pid) = find_os_process_for_install_path(state, &install_path) {
+        if let Some(pid) = find_os_process_for_install_path(state, &install_path).await {
             return Err(format!(
                 "Another process for this server is already running on the system (PID {}). Please stop it before starting.",
                 pid
             ));
         }
 
-        if !crate::services::network::NetworkUtils::is_udp_port_available(game_port) {
-            return Err(format!("Game Port {} (UDP) is already in use. Please choose a different port or stop the conflicting process.", game_port));
-        }
-        if !crate::services::network::NetworkUtils::is_udp_port_available(query_port) {
-            return Err(format!("Query Port {} (UDP) is already in use. Please choose a different Query Port or stop the conflicting process.", query_port));
-        }
-        if !crate::services::network::NetworkUtils::is_tcp_port_available(rcon_port) {
-            return Err(format!("RCON Port {} (TCP) is already in use. Please choose a different RCON port or stop the conflicting process.", rcon_port));
-        }
-
         let config: crate::models::PalworldConfig = serde_json::from_str(&config_json)
             .map_err(|e| format!("Failed to parse config: {}", e))?;
+
+        // Real, OS-level bind checks -- not just a lookup against our own database --
+        // since this machine may be running other software (another game server,
+        // anything) that our database has no idea about. A port that isn't actually
+        // free here is exactly what leads Palworld to silently fall back to whatever
+        // port it finds free instead of the one we told it to use.
+        if !crate::services::network::NetworkUtils::is_udp_port_available(game_port) {
+            return Err(format!("Game Port {} (UDP) is already in use by another process on this machine. Please choose a different port or stop the conflicting process.", game_port));
+        }
+        if !crate::services::network::NetworkUtils::is_udp_port_available(query_port) {
+            return Err(format!("Query Port {} (UDP) is already in use by another process on this machine. Please choose a different Query Port or stop the conflicting process.", query_port));
+        }
+        if !crate::services::network::NetworkUtils::is_tcp_port_available(rcon_port) {
+            return Err(format!("RCON Port {} (TCP) is already in use by another process on this machine. Please choose a different RCON port or stop the conflicting process.", rcon_port));
+        }
+        if config.rest_api_enabled && !crate::services::network::NetworkUtils::is_tcp_port_available(rest_api_port) {
+            return Err(format!("REST API Port {} (TCP) is already in use by another process on this machine. Please choose a different REST API port or stop the conflicting process.", rest_api_port));
+        }
+
         crate::services::config_generator::ConfigGenerator::write_config(&install_path, &config, optimize_ram)?;
 
         {
@@ -254,9 +263,17 @@ impl ServerLifecycleService {
         if graceful_done {
             state.process_manager.untrack_server(server_id, reason);
         } else {
-            let _ = state.process_manager.stop_server(server_id, reason);
+            // stop_server() does multi-second std::thread::sleep()s waiting out a
+            // graceful shutdown window before force-killing -- up to ~7.5s total on
+            // Windows, 5s on Unix. Left inline, that stalls this async task's worker
+            // thread for the same span; since Tauri's window/IPC handling shares that
+            // same worker pool, every stop (including as part of a restore) could
+            // stall the whole app, up to and including the window's own close button.
+            let pm = state.process_manager.clone();
+            let reason_clone = reason.clone();
+            let _ = tokio::task::spawn_blocking(move || pm.stop_server(server_id, reason_clone)).await;
         }
-        kill_stray_processes_for_install_path(state, &install_path);
+        kill_stray_processes_for_install_path(state, &install_path).await;
 
         // Confirm the process is actually gone before declaring victory.
         // Wait up to 8 seconds (16 x 500ms) to allow process exit & file flushing to complete cleanly.
@@ -304,53 +321,63 @@ pub(crate) fn process_belongs_to_install_path(exe_path: &str, install_path: &str
     exe.starts_with(&install)
 }
 
-pub(crate) fn find_os_process_for_install_path(state: &AppState, install_path: &str) -> Option<u32> {
+// Both of these are `async fn` that offload the actual sysinfo scan to the blocking
+// pool (see AppState.sys's doc comment) -- they're called from start/stop/restart,
+// which run on the shared Tokio async worker pool that Tauri's own window/IPC
+// handling also depends on.
+pub(crate) async fn find_os_process_for_install_path(state: &AppState, install_path: &str) -> Option<u32> {
     let install_path_lower = install_path.to_lowercase();
-    let mut sys = state.sys.lock().ok()?;
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    sys.processes().values().find_map(|p| {
-        let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let name = p.name().to_string_lossy().to_lowercase();
-        if (name.contains("palserver") || exe_path.contains("palserver"))
-            && process_belongs_to_install_path(&exe_path, &install_path_lower)
-        {
-            Some(p.pid().as_u32())
-        } else {
-            None
-        }
-    })
+    let sys_arc = state.sys.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut sys = sys_arc.lock().ok()?;
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        sys.processes().values().find_map(|p| {
+            let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let name = p.name().to_string_lossy().to_lowercase();
+            if (name.contains("palserver") || exe_path.contains("palserver"))
+                && process_belongs_to_install_path(&exe_path, &install_path_lower)
+            {
+                Some(p.pid().as_u32())
+            } else {
+                None
+            }
+        })
+    }).await.ok().flatten()
 }
 
-pub(crate) fn kill_stray_processes_for_install_path(state: &AppState, install_path: &str) {
+pub(crate) async fn kill_stray_processes_for_install_path(state: &AppState, install_path: &str) {
     let install_path_lower = install_path.to_lowercase();
-    let mut sys = match state.sys.lock() {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let sys_arc = state.sys.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        let mut sys = match sys_arc.lock() {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
 
-    for (pid, p) in sys.processes() {
-        let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let name = p.name().to_string_lossy().to_lowercase();
+        for (pid, p) in sys.processes() {
+            let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let name = p.name().to_string_lossy().to_lowercase();
 
-        if (name.contains("palserver") || exe_path.contains("palserver"))
-            && process_belongs_to_install_path(&exe_path, &install_path_lower)
-        {
-            log::info!("[LIFECYCLE] Force-killing stray server process with PID {}", pid);
-            #[cfg(target_os = "windows")]
+            if (name.contains("palserver") || exe_path.contains("palserver"))
+                && process_belongs_to_install_path(&exe_path, &install_path_lower)
             {
-                use std::os::windows::process::CommandExt;
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/F", "/T", "/PID", &pid.to_string()])
-                    .creation_flags(0x08000000) // CREATE_NO_WINDOW
-                    .output();
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let _ = p.kill();
+                log::info!("[LIFECYCLE] Force-killing stray server process with PID {}", pid);
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    let _ = std::process::Command::new("taskkill")
+                        .args(["/F", "/T", "/PID", &pid.to_string()])
+                        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+                        .output();
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let _ = p.kill();
+                }
             }
         }
-    }
+    }).await;
 }
 
 /// Attempts a graceful, player-aware shutdown via the REST API (preferred) or RCON

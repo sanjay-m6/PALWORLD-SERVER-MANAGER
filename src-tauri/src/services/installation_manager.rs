@@ -439,17 +439,21 @@ impl InstallationManager {
                 line: format!("🔄 Launching SteamCMD installation task (Branch: {}, Try {}/{})...\n", branch, try_count, retries),
             });
 
-            // 1. Kill any existing orphaned steamcmd processes to release locks
+            // 1. Kill any existing orphaned steamcmd processes to release locks. This
+            // whole task runs on a tokio::spawn'd future (shared async worker pool), so
+            // the scan itself is offloaded to the blocking pool rather than run inline.
             {
-                let mut sys = sysinfo::System::new();
-                sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-                for (pid, process) in sys.processes() {
-                    let name = process.name().to_string_lossy().to_lowercase();
-                    if name == "steamcmd.exe" || name == "steamcmd" {
-                        log::info!("[INSTALL] Killing orphaned steamcmd process with PID {}", pid);
-                        let _ = process.kill();
+                tokio::task::spawn_blocking(|| {
+                    let mut sys = sysinfo::System::new();
+                    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+                    for (pid, process) in sys.processes() {
+                        let name = process.name().to_string_lossy().to_lowercase();
+                        if name == "steamcmd.exe" || name == "steamcmd" {
+                            log::info!("[INSTALL] Killing orphaned steamcmd process with PID {}", pid);
+                            let _ = process.kill();
+                        }
                     }
-                }
+                }).await.map_err(|e| anyhow::anyhow!(e))?;
                 // Give the OS a moment to release locks
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }

@@ -159,6 +159,12 @@ interface AppStore {
   // Install states per server ID
   installStates: Record<number, InstallState>;
   setInstallState: (serverId: number, state: Partial<InstallState> | ((prev: InstallState) => Partial<InstallState>)) => void;
+
+  // Debug mode: verbose step-by-step console logging for diagnosing hangs (native
+  // dialogs, IPC calls) that are otherwise silent. Persisted to localStorage --
+  // purely a client-side diagnostic aid, no need to round-trip through the backend.
+  debugMode: boolean;
+  setDebugMode: (enabled: boolean) => void;
 }
 
 export const useAppStore = create<AppStore>((set, get) => ({
@@ -236,6 +242,23 @@ export const useAppStore = create<AppStore>((set, get) => ({
   // Settings
   sidebarCollapsed: false,
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+
+  debugMode: (() => {
+    try {
+      return localStorage.getItem('debug_mode') === 'true';
+    } catch {
+      return false;
+    }
+  })(),
+  setDebugMode: (enabled) => {
+    try {
+      localStorage.setItem('debug_mode', enabled ? 'true' : 'false');
+    } catch {
+      // localStorage may be unavailable in some contexts -- the in-memory value
+      // below still takes effect for the rest of this session either way.
+    }
+    set({ debugMode: enabled });
+  },
 
   installStates: {},
   setInstallState: (serverId, stateUpdate) =>

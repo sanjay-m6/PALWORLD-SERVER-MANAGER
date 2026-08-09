@@ -8,20 +8,26 @@ use tauri::{State, Manager};
 
 #[tauri::command]
 pub async fn get_system_info(state: State<'_, AppState>) -> Result<SystemInfo, String> {
-    let mut sys = state.sys.lock().map_err(|e| e.to_string())?;
-    sys.refresh_cpu_all();
-    sys.refresh_memory();
+    // Offloaded to the blocking pool: this is polled continuously for the dashboard's
+    // CPU/RAM chart, and holds the same app-wide `sys` lock every other command that
+    // touches process/system info shares -- see AppState.sys's doc comment.
+    let sys_arc = state.sys.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut sys = sys_arc.lock().map_err(|e| e.to_string())?;
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
 
-    Ok(SystemInfo {
-        cpu_name: sys.cpus().first().map(|c| c.brand().to_string()).unwrap_or_default(),
-        cpu_cores: sys.cpus().len() as u32,
-        cpu_usage: sys.global_cpu_usage(),
-        total_memory_mb: sys.total_memory() / 1024 / 1024,
-        used_memory_mb: sys.used_memory() / 1024 / 1024,
-        available_memory_mb: sys.available_memory() / 1024 / 1024,
-        os_name: sysinfo::System::name().unwrap_or_else(|| "Unknown".to_string()),
-        os_version: sysinfo::System::os_version().unwrap_or_else(|| "Unknown".to_string()),
-    })
+        Ok(SystemInfo {
+            cpu_name: sys.cpus().first().map(|c| c.brand().to_string()).unwrap_or_default(),
+            cpu_cores: sys.cpus().len() as u32,
+            cpu_usage: sys.global_cpu_usage(),
+            total_memory_mb: sys.total_memory() / 1024 / 1024,
+            used_memory_mb: sys.used_memory() / 1024 / 1024,
+            available_memory_mb: sys.available_memory() / 1024 / 1024,
+            os_name: sysinfo::System::name().unwrap_or_else(|| "Unknown".to_string()),
+            os_version: sysinfo::System::os_version().unwrap_or_else(|| "Unknown".to_string()),
+        })
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -32,11 +38,12 @@ pub async fn get_process_stats(
     let pid = state.process_manager.get_server_pid(server_id)
         .ok_or_else(|| "Server is not running".to_string())?;
 
-    let stats = {
-        let mut sys = state.sys.lock().map_err(|e| e.to_string())?;
+    let sys_arc = state.sys.clone();
+    let stats = tokio::task::spawn_blocking(move || {
+        let mut sys = sys_arc.lock().map_err(|e| e.to_string())?;
         SystemAnalyzer::get_process_stats(&mut sys, pid)
-            .ok_or_else(|| "Process not found".to_string())?
-    };
+            .ok_or_else(|| "Process not found".to_string())
+    }).await.map_err(|e| e.to_string())??;
 
     Ok(serde_json::to_value(stats).map_err(|e| e.to_string())?)
 }
@@ -2602,6 +2609,28 @@ pub async fn get_server_extended_details(
     })
 }
 
+/// Forwards a frontend debug-mode trace message into the same log file the backend
+/// itself writes to (see main.rs's setup_logging -- startup.log in the app data
+/// dir). The frontend's own console is invisible on a production build (no devtools
+/// open by default), so without this, "turn on debug mode and see what's happening"
+/// only ever worked for a dev build with devtools open. Logged at `info` level
+/// deliberately -- the configured log level filter is Info, so anything logged at
+/// `debug` level here would be silently dropped and defeat the whole point.
+#[tauri::command]
+pub fn log_frontend_debug(message: String) {
+    log::info!("[FRONTEND DEBUG] {}", message);
+}
+
+/// Whether a file already exists at `path`. Used to show an explicit conflict
+/// warning before exporting a backup would silently overwrite something -- the
+/// native save-file dialog used to provide this for free via its own overwrite
+/// prompt, but that dialog was replaced (see BackupsTab's export flow) after it was
+/// observed to hang the whole app in some environments.
+#[tauri::command]
+pub fn path_exists(path: String) -> bool {
+    std::path::Path::new(&path).exists()
+}
+
 #[tauri::command]
 pub async fn open_folder(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
@@ -2610,13 +2639,24 @@ pub async fn open_folder(path: String) -> Result<(), String> {
             .arg(&path)
             .spawn()
             .map_err(|e| e.to_string())?;
-        Ok(())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = path;
-        Ok(())
+        std::process::Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        // This was previously a silent no-op on Linux -- "Open Install Folder" (and
+        // similar) looked like it worked (no error) but never actually did anything.
+        std::process::Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open folder (is xdg-open installed?): {}", e))?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

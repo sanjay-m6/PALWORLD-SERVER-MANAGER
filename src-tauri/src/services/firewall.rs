@@ -2,7 +2,9 @@
 ///
 /// Windows: PowerShell + New-NetFirewallRule, elevated via UAC (`-Verb RunAs`).
 /// Linux: ufw or firewalld if present, elevated via pkexec (a graphical polkit prompt --
-///        the Linux equivalent of UAC) for anything that actually changes rules.
+///        the Linux equivalent of UAC) for anything that actually changes rules. All
+///        four ports are batched into a single `sh -c` command so pkexec only prompts
+///        once per open_ports() call, not once per port.
 ///        Status *reads* never elevate: ufw's own rule/config files are world-readable,
 ///        so polling for status doesn't repeatedly prompt for a password.
 /// Anything else (no known firewall detected, or configuration fails outright): returns
@@ -253,6 +255,12 @@ mod linux_impl {
     /// never call this, so this is the only place a password/auth prompt can appear,
     /// and only when the user actually asked the app to change something.
     ///
+    /// Callers that need to change multiple things (e.g. all four ports) should batch
+    /// them into one `sh -c "cmd1 && cmd2 && ..."` invocation and call this once for
+    /// the whole batch, rather than calling this once per change -- pkexec has no
+    /// concept of "you already authenticated a moment ago", so N separate calls means
+    /// N separate password prompts.
+    ///
     /// - pkexec available, granted: rules get changed.
     /// - pkexec available, denied/cancelled: reported as such -- the user chose not to
     ///   grant root, so this app falls back to validate-only for this action.
@@ -325,40 +333,73 @@ mod linux_impl {
         }
     }
 
-    async fn open_via_ufw(server_name: &str, rules: &[PortRule]) -> Result<(), String> {
-        for rule in rules {
-            let comment = format!("Palworld - {} - {}", server_name, rule.label);
-            let args = vec![
-                "allow".to_string(),
-                format!("{}/{}", rule.port, rule.protocol),
-                "comment".to_string(),
-                comment,
-            ];
-            run_elevated("ufw", &args).await.map_err(|e| {
+    /// POSIX single-quoting for embedding a value in a `sh -c` command line. Wraps in
+    /// single quotes and escapes any embedded single quote as `'\''` (close the quote,
+    /// emit an escaped literal quote, reopen). This is the only thing standing between
+    /// a crafted server name (arbitrary user input, embedded in the ufw rule comment
+    /// below) and running arbitrary shell commands *as root* once this whole line goes
+    /// through pkexec -- so it must be airtight, not just "probably fine". Verified
+    /// against a real shell in this module's tests rather than trusted by inspection.
+    fn shell_quote(s: &str) -> String {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+
+    /// Builds one shell command line that adds allow rules for all four ports, so the
+    /// whole batch can go through `run_elevated` as a *single* pkexec call -- the fix
+    /// for pkexec otherwise prompting for the root password once per port.
+    fn build_ufw_script(server_name: &str, rules: &[PortRule]) -> String {
+        rules
+            .iter()
+            .map(|rule| {
+                let comment = format!("Palworld - {} - {}", server_name, rule.label);
                 format!(
-                    "Failed to configure ufw for {} ({}/{}): {}. You can do it yourself with: sudo ufw allow {}/{}",
-                    rule.label, rule.port, rule.protocol, e, rule.port, rule.protocol
+                    "ufw allow {} comment {}",
+                    shell_quote(&format!("{}/{}", rule.port, rule.protocol)),
+                    shell_quote(&comment)
                 )
-            })?;
-        }
-        Ok(())
+            })
+            .collect::<Vec<_>>()
+            .join(" && ")
+    }
+
+    /// Same batching, for firewalld: all --add-port calls plus the trailing --reload
+    /// in one shell command line, one pkexec prompt total.
+    fn build_firewall_cmd_script(rules: &[PortRule]) -> String {
+        let mut commands: Vec<String> = rules
+            .iter()
+            .map(|rule| {
+                format!(
+                    "firewall-cmd --permanent --add-port={}",
+                    shell_quote(&format!("{}/{}", rule.port, rule.protocol))
+                )
+            })
+            .collect();
+        commands.push("firewall-cmd --reload".to_string());
+        commands.join(" && ")
+    }
+
+    async fn open_via_ufw(server_name: &str, rules: &[PortRule]) -> Result<(), String> {
+        let script = build_ufw_script(server_name, rules);
+        run_elevated("sh", &["-c".to_string(), script]).await.map_err(|e| {
+            let manual = rules
+                .iter()
+                .map(|r| format!("sudo ufw allow {}/{}", r.port, r.protocol))
+                .collect::<Vec<_>>()
+                .join(" && ");
+            format!("Failed to configure ufw: {}. You can do it yourself with: {}", e, manual)
+        })
     }
 
     async fn open_via_firewall_cmd(rules: &[PortRule]) -> Result<(), String> {
-        for rule in rules {
-            let port_spec = format!("{}/{}", rule.port, rule.protocol);
-            let args = vec!["--permanent".to_string(), format!("--add-port={}", port_spec)];
-            run_elevated("firewall-cmd", &args).await.map_err(|e| {
-                format!(
-                    "Failed to configure firewalld for {} ({}): {}. You can do it yourself with: sudo firewall-cmd --permanent --add-port={} && sudo firewall-cmd --reload",
-                    rule.label, port_spec, e, port_spec
-                )
-            })?;
-        }
-        run_elevated("firewall-cmd", &["--reload".to_string()])
-            .await
-            .map_err(|e| format!("Ports were added but reloading firewalld failed: {}. Run: sudo firewall-cmd --reload", e))?;
-        Ok(())
+        let script = build_firewall_cmd_script(rules);
+        run_elevated("sh", &["-c".to_string(), script]).await.map_err(|e| {
+            let manual = rules
+                .iter()
+                .map(|r| format!("sudo firewall-cmd --permanent --add-port={}/{}", r.port, r.protocol))
+                .collect::<Vec<_>>()
+                .join(" && ");
+            format!("Failed to configure firewalld: {}. You can do it yourself with: {} && sudo firewall-cmd --reload", e, manual)
+        })
     }
 
     pub async fn check_status(rules: &[PortRule]) -> Result<FirewallStatus, String> {
@@ -578,6 +619,57 @@ mod linux_impl {
             assert!(msg.contains("27015/udp"));
             assert!(msg.contains("25575/tcp"));
             assert!(msg.contains("8212/tcp"));
+        }
+
+        #[test]
+        fn test_build_ufw_script_batches_all_four_ports_into_one_command_line() {
+            // The actual fix: this must be ONE shell command line covering all ports,
+            // so it goes through run_elevated (and therefore pkexec) exactly once
+            // instead of once per port.
+            let script = build_ufw_script("My Server", &sample_rules());
+            assert_eq!(script.matches("ufw allow").count(), 4);
+            assert_eq!(script.matches(" && ").count(), 3);
+            assert!(script.contains("8211/udp"));
+            assert!(script.contains("27015/udp"));
+            assert!(script.contains("25575/tcp"));
+            assert!(script.contains("8212/tcp"));
+        }
+
+        #[test]
+        fn test_build_firewall_cmd_script_batches_ports_and_reload_into_one_command_line() {
+            let script = build_firewall_cmd_script(&sample_rules());
+            assert_eq!(script.matches("--add-port=").count(), 4);
+            assert_eq!(script.matches("--reload").count(), 1);
+            assert_eq!(script.matches(" && ").count(), 4); // 4 add-port + 1 reload = 5 commands, 4 joins
+        }
+
+        #[test]
+        fn test_shell_quote_round_trips_through_a_real_shell_for_tricky_inputs() {
+            // The security-critical property: whatever shell_quote produces must, when
+            // actually parsed by a real POSIX shell, reproduce the exact original
+            // string -- not something merely "probably safe" by inspection. This
+            // includes attempted command substitution and quote-breakout payloads, since
+            // server_name is arbitrary user input embedded in a command that runs as
+            // root via pkexec.
+            for input in [
+                "Palworld - My Server - Game Port",
+                "Foo'; rm -rf ~; echo 'gotcha",
+                "just a normal name",
+                "'''",
+                "$(echo pwned)",
+                "`echo pwned`",
+                "a\"b",
+                "",
+            ] {
+                let quoted = shell_quote(input);
+                let output = std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg(format!("printf '%s' {}", quoted))
+                    .output()
+                    .expect("sh must be available to run this test");
+                let got = String::from_utf8_lossy(&output.stdout);
+                assert_eq!(got, input, "shell_quote must round-trip exactly through a real shell for input {:?}", input);
+            }
         }
     }
 }

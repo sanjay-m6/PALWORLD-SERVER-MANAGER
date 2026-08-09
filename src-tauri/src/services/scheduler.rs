@@ -162,6 +162,7 @@ impl SchedulerService {
                                 };
                                 let backup_dir = app_dir.join("backups").join(server_id.to_string());
                                 let backup_dir_str = backup_dir.to_string_lossy().to_string();
+                                let metadata_json = if let Ok(db) = state.db.lock() { db.get_server_metadata_json(server_id).ok() } else { None };
 
                                 match crate::services::backup_service::BackupService::create_backup(
                                     &install_path,
@@ -169,6 +170,7 @@ impl SchedulerService {
                                     Some("auto"),
                                     true,
                                     true,
+                                    metadata_json.as_deref(),
                                 ) {
                                     Ok((path, size)) => {
                                         if let Ok(db) = state.db.lock() {
@@ -346,12 +348,14 @@ async fn execute_scheduled_task(app_handle: AppHandle, server_id: i64, task_id: 
                 if let Ok(app_dir) = state.app_handle.path().app_data_dir() {
                     let backup_dir = app_dir.join("backups").join(server_id.to_string());
                     let backup_dir_str = backup_dir.to_string_lossy().to_string();
+                    let metadata_json = if let Ok(db) = state.db.lock() { db.get_server_metadata_json(server_id).ok() } else { None };
                     if let Ok((path, size)) = crate::services::backup_service::BackupService::create_backup(
                         &install_path,
                         &backup_dir_str,
                         Some("auto"),
                         true,
                         true,
+                        metadata_json.as_deref(),
                     ) {
                         if let Ok(db) = state.db.lock() {
                             let path_str = path.to_string_lossy().to_string();
@@ -382,12 +386,14 @@ async fn execute_scheduled_task(app_handle: AppHandle, server_id: i64, task_id: 
                         if let Ok(app_dir) = state.app_handle.path().app_data_dir() {
                             let backup_dir = app_dir.join("backups").join(server_id.to_string());
                             let backup_dir_str = backup_dir.to_string_lossy().to_string();
+                            let metadata_json = if let Ok(db) = state.db.lock() { db.get_server_metadata_json(server_id).ok() } else { None };
                             if let Ok((path, size)) = crate::services::backup_service::BackupService::create_backup(
                                 &install_path,
                                 &backup_dir_str,
                                 Some("auto"),
                                 true,
                                 true,
+                                metadata_json.as_deref(),
                             ) {
                                 if let Ok(db) = state.db.lock() {
                                     let path_str = path.to_string_lossy().to_string();
