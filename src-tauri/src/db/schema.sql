@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS servers (
 CREATE TABLE IF NOT EXISTS backups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     server_id INTEGER NOT NULL,
-    backup_type TEXT DEFAULT 'manual' CHECK(backup_type IN ('manual','auto','pre_update','pre_delete')),
+    backup_type TEXT DEFAULT 'manual' CHECK(backup_type IN ('manual','auto','pre_update','pre_delete','imported')),
     file_path TEXT NOT NULL,
     size INTEGER DEFAULT 0,
     includes_configs INTEGER DEFAULT 1,

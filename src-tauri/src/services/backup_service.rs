@@ -144,17 +144,31 @@ impl BackupService {
             let mut entry = archive.by_index(i)
                 .map_err(|e| format!("Failed to read archive entry: {}", e))?;
 
-            let entry_name = entry.name().replace('\\', "/");
-
-            // This app's own bookkeeping metadata, not part of what Palworld itself
-            // reads -- restoring it into the live Saved directory would just clutter
-            // it. It's there for manual recovery reference (e.g. re-reading admin
-            // password/ports from an exported backup), not something restore applies.
-            if entry_name == "server_metadata.json" {
+            let mut entry_name = entry.name().replace('\\', "/");
+            if entry_name.is_empty() || entry_name == "server_metadata.json" {
                 continue;
             }
 
-            let out_path = target.join(&entry_name);
+            if entry_name.starts_with('/') {
+                entry_name = entry_name[1..].to_string();
+            }
+
+            // Normalize path prefixes (e.g. Pal/Saved/..., Saved/..., 0/...)
+            let relative_path = if entry_name.starts_with("Pal/Saved/") {
+                entry_name["Pal/Saved/".len()..].to_string()
+            } else if entry_name.starts_with("Saved/") {
+                entry_name["Saved/".len()..].to_string()
+            } else if entry_name.starts_with("0/") {
+                format!("SaveGames/{}", entry_name)
+            } else {
+                entry_name.clone()
+            };
+
+            if relative_path.is_empty() {
+                continue;
+            }
+
+            let out_path = target.join(&relative_path);
 
             if entry.is_dir() {
                 fs::create_dir_all(&out_path)
@@ -168,6 +182,34 @@ impl BackupService {
                     .map_err(|e| format!("Failed to create file: {}", e))?;
                 std::io::copy(&mut entry, &mut outfile)
                     .map_err(|e| format!("Failed to write file: {}", e))?;
+            }
+        }
+
+        // Auto-detect restored World GUID under SaveGames/0/<GUID> and sync DedicatedServerName if needed
+        let save_games_0 = target.join("SaveGames").join("0");
+        if save_games_0.exists() {
+            if let Ok(entries) = fs::read_dir(&save_games_0) {
+                let world_guids: Vec<String> = entries
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.path().is_dir())
+                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .filter(|name| name.len() >= 20)
+                    .collect();
+
+                if let Some(world_guid) = world_guids.first() {
+                    log::info!("[BACKUP] Found restored World GUID: {}", world_guid);
+                    let ini_path = target.join("Config").join("WindowsServer").join("PalWorldSettings.ini");
+                    if ini_path.exists() {
+                        if let Ok(content) = fs::read_to_string(&ini_path) {
+                            if content.contains("DedicatedServerName=") {
+                                if let Ok(re) = regex::Regex::new(r#"DedicatedServerName="[^"]*""#) {
+                                    let updated = re.replace(&content, format!(r#"DedicatedServerName="{}"#, world_guid)).to_string();
+                                    let _ = fs::write(&ini_path, updated);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

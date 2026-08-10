@@ -72,6 +72,14 @@ fn main() {
 
     let result = panic::catch_unwind(|| {
         if let Err(e) = palworld_server_manager_lib::run(safe_mode) {
+            let err_str = e.to_string();
+            if err_str.contains("single instance")
+                || err_str.contains("SingleInstance")
+                || err_str.contains("already running")
+            {
+                log::info!("Another instance is already running. Primary instance notified. Exiting second instance.");
+                return;
+            }
             log::error!("Tauri Application Error: {}", e);
             panic!("Tauri init failed: {}", e);
         }

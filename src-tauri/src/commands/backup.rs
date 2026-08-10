@@ -290,7 +290,7 @@ pub async fn import_backup(
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let id = db.create_backup(
         server_id,
-        "imported",
+        "manual",
         dest_path.to_str().unwrap_or(""),
         size,
         label.as_deref().or(Some("Imported Migration Save")),

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useImperativeHandle, useMemo } from 'react';
+import React, { useEffect, useState, useImperativeHandle, useMemo, useRef } from 'react';
 import { tauriCommands } from '../../lib/tauri';
 import { useAppStore } from '../../stores/useAppStore';
 import { CustomSelect } from '../ui/CustomSelect';
@@ -1143,6 +1143,18 @@ export const ConfigEditor = React.forwardRef<ConfigEditorHandle, { serverId: num
     const [expandedFields, setExpandedFields] = useState<Record<string, boolean>>({});
     const [isAllocatingPorts, setIsAllocatingPorts] = useState(false);
     const [selectedPresetId, setSelectedPresetId] = useState<string>('');
+    const [isPresetsOpen, setIsPresetsOpen] = useState(false);
+    const presetsRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+      const handleClickOutside = (event: MouseEvent) => {
+        if (presetsRef.current && !presetsRef.current.contains(event.target as Node)) {
+          setIsPresetsOpen(false);
+        }
+      };
+      document.addEventListener('mousedown', handleClickOutside);
+      return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
 
     const categories: { name: ConfigField['category']; icon: string; desc: string }[] = [
       { name: 'Gameplay', icon: '🎮', desc: 'Rules for world difficulty, spawn rates, EXP, capture rates, and mechanics.' },
@@ -1362,7 +1374,7 @@ export const ConfigEditor = React.forwardRef<ConfigEditorHandle, { serverId: num
     return (
       <div className="flex flex-col h-full bg-dark-950/50 text-dark-100 font-sans">
         {/* ── Top Header Toolbar ────────────────────────────────────────── */}
-        <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-3.5 border-b border-dark-800/80 bg-dark-900/70 backdrop-blur-md shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-3.5 border-b border-dark-800/80 bg-dark-900/70 backdrop-blur-md shrink-0 relative z-30">
           {/* Mode Switcher & Presets */}
           <div className="flex items-center gap-3">
             <div className="flex p-0.5 rounded-xl bg-dark-950/90 border border-dark-800 shadow-inner">
@@ -1393,23 +1405,35 @@ export const ConfigEditor = React.forwardRef<ConfigEditorHandle, { serverId: num
 
             {/* Presets Dropdown */}
             {viewMode === 'visual' && (
-              <div className="relative group">
-                <button className="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-dark-800/90 hover:bg-dark-700/90 border border-dark-700/80 text-dark-200 flex items-center gap-2 transition-all shadow-sm">
+              <div className="relative group" ref={presetsRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsPresetsOpen((prev) => !prev)}
+                  className="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-dark-800/90 hover:bg-dark-700/90 border border-dark-700/80 text-dark-200 flex items-center gap-2 transition-all shadow-sm focus:outline-none"
+                >
                   <span>🎯 Server Presets</span>
-                  <svg xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5 text-dark-400" viewBox="0 0 20 20" fill="currentColor">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    className={`w-3.5 h-3.5 text-dark-400 transition-transform duration-200 ${isPresetsOpen ? 'rotate-180' : ''}`}
+                    viewBox="0 0 20 20"
+                    fill="currentColor"
+                  >
                     <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
                   </svg>
                 </button>
 
                 {/* Dropdown Menu */}
-                <div className="absolute left-0 top-full mt-2 hidden group-hover:block w-80 p-2.5 bg-dark-900 border border-dark-700 rounded-2xl shadow-2xl z-50 animate-in fade-in slide-in-from-top-2">
+                <div className={`absolute left-0 top-full mt-2 ${isPresetsOpen ? 'block' : 'hidden group-hover:block'} w-80 p-2.5 bg-dark-900 border border-dark-700 rounded-2xl shadow-2xl z-50 animate-in fade-in slide-in-from-top-2`}>
                   <div className="px-2 py-1 mb-1 text-[10px] uppercase font-bold tracking-wider text-dark-400 border-b border-dark-800">
                     Apply 1-Click Server Presets
                   </div>
                   {CONFIG_PRESETS.map((p) => (
                     <button
                       key={p.id}
-                      onClick={() => handleApplyPreset(p)}
+                      onClick={() => {
+                        handleApplyPreset(p);
+                        setIsPresetsOpen(false);
+                      }}
                       className={`w-full text-left p-2.5 rounded-xl transition-all flex items-start gap-2.5 mb-1 border ${
                         selectedPresetId === p.id
                           ? 'bg-primary-500/15 border-primary-500/40 text-primary-300'

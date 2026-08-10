@@ -43,6 +43,21 @@ export const SettingsView: React.FC = () => {
   const [versions, setVersions] = useState<Release[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
 
+  // ── Donation Alert Preference State ──────────────────────────────────────
+  const [suppressDonationAlert, setSuppressDonationAlert] = useState(() => {
+    try { return localStorage.getItem('suppressDonationAlert') === 'true'; } catch { return false; }
+  });
+
+  const handleToggleSuppressDonation = (suppress: boolean) => {
+    setSuppressDonationAlert(suppress);
+    try {
+      localStorage.setItem('suppressDonationAlert', suppress ? 'true' : 'false');
+    } catch (e) {
+      console.error(e);
+    }
+    showNotification('info', suppress ? 'Startup donation reminders disabled' : 'Startup donation reminders enabled');
+  };
+
   useEffect(() => {
     const loadSettings = async () => {
       try {
@@ -655,6 +670,56 @@ export const SettingsView: React.FC = () => {
             </svg>
             <span>Join Discord Server</span>
           </button>
+        </div>
+
+        {/* About & Support Development Card */}
+        <div className="bg-dark-900/40 border border-dark-700/30 rounded-xl p-5 space-y-5 flex flex-col justify-between">
+          <div className="space-y-4">
+            <h2 className="text-sm font-semibold text-dark-100 flex items-center gap-2">
+              <span className="text-rose-500">❤️</span>
+              About & Support Development
+            </h2>
+
+            <p className="text-xs text-dark-300 leading-relaxed">
+              Palworld Server Manager is free & open-source software built for server administrators. If it helps you manage your dedicated servers, consider supporting ongoing development!
+            </p>
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                onClick={() => tauriCommands.openUrl('https://ko-fi.com/infinity86')}
+                className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#ff5f5f]/10 hover:bg-[#ff5f5f]/20 border border-[#ff5f5f]/30 text-[#ff5f5f] text-xs font-bold transition-all hover:scale-[1.02] active:scale-95"
+              >
+                <span>☕ Ko-fi</span>
+              </button>
+              <button
+                onClick={() => tauriCommands.openUrl('https://paypal.me/infinity86s?locale.x=en_GB&country.x=IN')}
+                className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#0079c1]/10 hover:bg-[#0079c1]/20 border border-[#0079c1]/30 text-[#0079c1] text-xs font-bold transition-all hover:scale-[1.02] active:scale-95"
+              >
+                <span>💳 PayPal</span>
+              </button>
+              <button
+                onClick={() => tauriCommands.openUrl('https://github.com/sponsors/sanjay-m6')}
+                className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-dark-800 hover:bg-dark-750 border border-dark-700 text-dark-100 text-xs font-bold transition-all hover:scale-[1.02] active:scale-95"
+              >
+                <span>💖 GitHub</span>
+              </button>
+            </div>
+
+            <div className="pt-3 border-t border-dark-800/60">
+              <label className="flex items-center justify-between cursor-pointer group py-1">
+                <div>
+                  <span className="text-xs text-dark-200 font-semibold block">Periodic Startup Donation Reminders</span>
+                  <span className="text-[10px] text-dark-400">Display donation reminder alert every 3 hours</span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={!suppressDonationAlert}
+                  onChange={(e) => handleToggleSuppressDonation(!e.target.checked)}
+                  className="rounded border-dark-700 bg-dark-800 text-rose-500 focus:ring-0 w-4 h-4"
+                />
+              </label>
+            </div>
+          </div>
         </div>
       </div>
     </div>

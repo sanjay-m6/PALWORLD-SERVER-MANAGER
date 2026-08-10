@@ -42,6 +42,35 @@ pub struct AppState {
     pub lifecycle: ServerLifecycleService,
 }
 
+pub fn restore_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app
+        .get_webview_window("main")
+        .or_else(|| app.webview_windows().values().next().cloned())
+    {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(hwnd) = window.hwnd() {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+                };
+                unsafe {
+                    let hwnd_ptr = hwnd.0 as _;
+                    if IsIconic(hwnd_ptr) != 0 {
+                        ShowWindow(hwnd_ptr, SW_RESTORE);
+                    } else {
+                        ShowWindow(hwnd_ptr, SW_SHOW);
+                    }
+                    SetForegroundWindow(hwnd_ptr);
+                }
+            }
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(safe_mode: bool) -> tauri::Result<()> {
     tauri::Builder::default()
@@ -50,10 +79,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            restore_main_window(app);
         }))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -131,10 +157,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                         app.exit(0);
                     }
                     "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        restore_main_window(app);
                     }
                     _ => {}
                 })
@@ -145,11 +168,7 @@ pub fn run(safe_mode: bool) -> tauri::Result<()> {
                         ..
                     } = event
                     {
-                        let app = tray.app_handle();
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        restore_main_window(tray.app_handle());
                     }
                 })
                 .build(app)?;

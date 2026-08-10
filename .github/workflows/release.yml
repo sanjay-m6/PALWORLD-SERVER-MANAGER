@@ -6,6 +6,8 @@ name: "Release & Publish Updater"
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -84,19 +86,19 @@ jobs:
           tagName: v__VERSION__
           releaseName: "Palworld Server Manager v__VERSION__"
           releaseBody: |
-            ## Palworld Server Manager v__VERSION__
+            ## 🎮 Palworld Server Manager v__VERSION__
 
-            This release introduces Discord Bot bridge integration, full server lifecycle state reflection, cross-browser CSS property fixes, and linter optimization.
+            ### 🚀 New Features & Enhancements
+            - **Donation Box Suppression**: Added "Never Show Again" and "Don't show again on startup" options to suppress startup donation alerts.
+            - **Sidebar Footer Donation Links**: Integrated `❤️ Donate` link in the left sidebar footer for both expanded and collapsed navigation views.
+            - **About & Support Section**: Added an About & Support Development section in SettingsView featuring Ko-fi, PayPal, and GitHub Sponsors links, along with a toggle for periodic donation reminders.
+            - **Developer Contribution Guide**: Created `CONTRIBUTING.md` outlining repository guidelines, local development setup, testing standards, and PR workflows.
 
-            ### 🚀 New Features & Improvements
-            - **Discord Bot Bridge Integration**: Full integration of Discord Bot bridge (`DiscordBridgeService`) with backend Tauri commands, UI controls, cross-chat messaging, and multi-server status reporting.
-            - **Reactive Server Lifecycle Overlay & Synchronization**: Instant state reflection when servers start, stop, or crash with dedicated visual feedback.
-            - **Tailwind & Linter Optimization**: Configured `.vscode/settings.json` for Tailwind CSS custom `@tailwind` and `@apply` at-rules.
-            - **Cross-Browser CSS Compatibility**: Added standard `background-clip: text;` property alongside vendor prefixes in global styles.
-
-            ### 🐛 Bug Fixes
-            - **CSS Linter & Syntax Clean-up**: Fixed unknown `@tailwind` and `@apply` at-rule warnings and CSS vendor prefix compatibility issues in `globals.css`.
-            - **Server Process Status Sync**: Ensured real-time state synchronization across frontend and backend services.
+            ### 🐛 Bug Fixes & Stability
+            - **Server Presets Dropdown Z-Index & Hover**: Resolved z-index stacking on the top header toolbar so Server Presets dropdown floats on top of the search bar without closing during mouse hover or selection.
+            - **Single-Instance Application Focus**: Fixed multi-instance application launching. Subsequent launch attempts now un-minimize, restore, and focus the running manager window instead of spawning duplicate processes or crash popups.
+            - **Backup Import Database Constraint**: Fixed SQLite `CHECK constraint failed: backup_type IN ('manual','auto','pre_update','pre_delete')` error when importing save files.
+            - **Backup Restoration & World GUID Auto-Sync**: Fixed backup extraction path normalization and added auto-detection/syncing of restored World GUID (`DedicatedServerName`) in `PalWorldSettings.ini` so world data and player characters load properly after migration.
 
             ---
             _Developed by Sanjay._

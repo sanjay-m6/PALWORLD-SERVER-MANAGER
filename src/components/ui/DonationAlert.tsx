@@ -34,6 +34,7 @@ interface SupportLink {
 export const DonationAlert: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
+  const [dontShowAgain, setDontShowAgain] = useState(false);
   const closeTimeoutRef = useRef<number | null>(null);
 
   const SUPPORT_LINKS: SupportLink[] = [
@@ -61,6 +62,12 @@ export const DonationAlert: React.FC = () => {
     const checkInterval = 60000; // Check every 60 seconds
 
     const checkTimer = () => {
+      // Respect user's decision to suppress future alerts
+      const isSuppressed = localStorage.getItem('suppressDonationAlert') === 'true';
+      if (isSuppressed) {
+        return;
+      }
+
       const lastTimeStr = localStorage.getItem('lastDonationAlertTime');
       if (!lastTimeStr) {
         // Set initial timestamp to now
@@ -106,9 +113,12 @@ export const DonationAlert: React.FC = () => {
     };
   }, []);
 
-  const handleClose = () => {
+  const handleClose = (suppressFuture = false) => {
     // Reset the 3-hour timer in localStorage
     localStorage.setItem('lastDonationAlertTime', Date.now().toString());
+    if (suppressFuture || dontShowAgain) {
+      localStorage.setItem('suppressDonationAlert', 'true');
+    }
     // Trigger the fade/scale-out transition, then unmount once it finishes.
     setIsVisible(false);
     if (closeTimeoutRef.current !== null) {
@@ -149,7 +159,7 @@ export const DonationAlert: React.FC = () => {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-dark-950/80 backdrop-blur-md">
       {/* Backdrop dismiss */}
       <div
-        onClick={handleClose}
+        onClick={() => handleClose(false)}
         className={`donation-backdrop absolute inset-0 cursor-default ${isVisible ? 'is-visible' : ''}`}
       />
 
@@ -162,7 +172,7 @@ export const DonationAlert: React.FC = () => {
 
             {/* Top close button */}
             <button
-              onClick={handleClose}
+              onClick={() => handleClose(false)}
               className="absolute top-4 right-4 p-1.5 rounded-lg text-dark-400 hover:text-white hover:bg-dark-800 transition-colors"
               aria-label="Close"
             >
@@ -179,21 +189,19 @@ export const DonationAlert: React.FC = () => {
 
             {/* Title & Subtitle */}
             <h3 className="text-lg font-bold text-white tracking-tight">
-              Support the Development
+              Support Development
             </h3>
-            <p className="text-xs text-dark-300 mt-2 mb-6 leading-relaxed">
+            <p className="text-xs text-dark-300 mt-2 mb-5 leading-relaxed">
               This Server Manager is free and open-source. If it helps you manage your servers, please consider a small contribution to support ongoing updates and features.
             </p>
 
             {/* Action Buttons Row */}
-            <div className="grid grid-cols-2 gap-3 w-full mb-5">
-              {SUPPORT_LINKS.map((link, index) => (
+            <div className="grid grid-cols-3 gap-2.5 w-full mb-5">
+              {SUPPORT_LINKS.map((link) => (
                 <button
                   key={link.name}
                   onClick={() => handleActionClick(link)}
-                  className={`flex items-center justify-center px-3 py-2.5 rounded-xl text-[11px] font-bold transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] shrink-0 border border-transparent ${link.colorClass} ${
-                    SUPPORT_LINKS.length % 2 !== 0 && index === SUPPORT_LINKS.length - 1 ? 'col-span-2' : ''
-                  }`}
+                  className={`flex items-center justify-center px-3 py-2.5 rounded-xl text-[11px] font-bold transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] border border-transparent ${link.colorClass}`}
                 >
                   {link.logo}
                   <span>{link.name}</span>
@@ -201,13 +209,33 @@ export const DonationAlert: React.FC = () => {
               ))}
             </div>
 
-            {/* Remind Me Later Button */}
-            <button
-              onClick={handleClose}
-              className="w-full py-2.5 rounded-xl bg-dark-800 hover:bg-dark-750 text-dark-300 hover:text-white transition-all text-[10px] font-bold uppercase tracking-wider border border-dark-800 hover:border-dark-750"
-            >
-              Remind Me Later
-            </button>
+            {/* Dismiss & Suppress Actions */}
+            <div className="w-full space-y-2 pt-2 border-t border-dark-800/80">
+              <label className="flex items-center justify-center gap-2 cursor-pointer select-none text-[11px] text-dark-400 hover:text-dark-200 py-1">
+                <input
+                  type="checkbox"
+                  checked={dontShowAgain}
+                  onChange={(e) => setDontShowAgain(e.target.checked)}
+                  className="rounded border-dark-700 bg-dark-800 text-rose-500 focus:ring-0 w-3.5 h-3.5"
+                />
+                <span>Don't show this message again on startup</span>
+              </label>
+
+              <div className="flex items-center gap-2 w-full">
+                <button
+                  onClick={() => handleClose(true)}
+                  className="flex-1 py-2 rounded-xl bg-dark-800 hover:bg-rose-500/10 hover:text-rose-400 text-dark-400 transition-all text-[10px] font-bold uppercase tracking-wider border border-dark-800 hover:border-rose-500/30"
+                >
+                  Never Show Again
+                </button>
+                <button
+                  onClick={() => handleClose(dontShowAgain)}
+                  className="flex-1 py-2 rounded-xl bg-dark-800 hover:bg-dark-750 text-dark-300 hover:text-white transition-all text-[10px] font-bold uppercase tracking-wider border border-dark-800 hover:border-dark-750"
+                >
+                  {dontShowAgain ? 'Save & Close' : 'Remind Me Later'}
+                </button>
+              </div>
+            </div>
       </div>
     </div>
   );

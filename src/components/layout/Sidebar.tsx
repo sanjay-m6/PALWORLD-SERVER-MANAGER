@@ -454,26 +454,35 @@ export const Sidebar: React.FC = () => {
         {/* Footer Info */}
         <div className="border-t border-dark-800/40 flex flex-col bg-dark-950/20">
           {!sidebarCollapsed ? (
-            <div className="px-4 py-3.5 text-[10px] text-dark-500 select-none">
-              <div className="font-bold text-dark-400 tracking-wide">Palworld Server Manager</div>
-              <div className="flex items-center justify-between gap-1.5 mt-2">
+            <div className="px-4 py-3 text-[10px] text-dark-500 select-none space-y-2">
+              <div className="font-bold text-dark-400 tracking-wide flex items-center justify-between">
+                <span>Palworld Server Manager</span>
                 <div className="flex items-center gap-1 font-mono">
                   <span>v{appVersion || '...'}</span>
                   <span className="w-1 h-1 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span className="text-[8px] text-dark-600 font-bold uppercase tracking-wider">Prod</span>
                 </div>
+              </div>
+              <div className="flex items-center justify-between gap-1.5 pt-0.5">
                 <button
                   onClick={() => tauriCommands.openUrl('https://discord.gg/gSNpPXhecV')}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#5865F2]/10 hover:bg-[#5865F2]/20 border border-[#5865F2]/20 text-[#5865F2] hover:text-[#7289da] text-[8px] font-black uppercase tracking-wider transition-all duration-200 shadow-md shadow-[#5865F2]/5 hover:scale-[1.03] active:scale-95"
+                  className="flex-1 flex items-center justify-center gap-1 py-1 rounded bg-[#5865F2]/10 hover:bg-[#5865F2]/20 border border-[#5865F2]/20 text-[#5865F2] hover:text-[#7289da] text-[8px] font-black uppercase tracking-wider transition-all duration-200 shadow-md shadow-[#5865F2]/5 hover:scale-[1.02] active:scale-95"
                   title="Join our Discord"
                 >
                   <DiscordIcon />
                   <span>Discord</span>
                 </button>
+                <button
+                  onClick={() => window.dispatchEvent(new CustomEvent('test-donation-alert'))}
+                  className="flex-1 flex items-center justify-center gap-1 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-rose-400 hover:text-rose-300 text-[8px] font-black uppercase tracking-wider transition-all duration-200 shadow-md shadow-rose-500/5 hover:scale-[1.02] active:scale-95"
+                  title="Support / Donate to development"
+                >
+                  <span className="text-rose-400">❤️</span>
+                  <span>Donate</span>
+                </button>
               </div>
             </div>
           ) : (
-            <div className="flex flex-col items-center py-3 gap-2">
+            <div className="flex flex-col items-center py-2.5 gap-2">
               <button
                 onClick={() => tauriCommands.openUrl('https://discord.gg/gSNpPXhecV')}
                 className="flex items-center justify-center p-1.5 rounded-lg text-[#5865F2] hover:bg-[#5865F2]/10 transition-all hover:scale-110 active:scale-95 has-tooltip relative"
@@ -481,6 +490,14 @@ export const Sidebar: React.FC = () => {
               >
                 <DiscordIcon />
                 <span className="sidebar-tooltip">Join Discord</span>
+              </button>
+              <button
+                onClick={() => window.dispatchEvent(new CustomEvent('test-donation-alert'))}
+                className="flex items-center justify-center p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-all hover:scale-110 active:scale-95 has-tooltip relative"
+                title="Support / Donate"
+              >
+                <span className="text-xs">❤️</span>
+                <span className="sidebar-tooltip">Donate</span>
               </button>
               <div className="text-[9px] text-dark-600 font-bold font-mono select-none" title={`v${appVersion || '...'}`}>
                 v{appVersion || '...'}
