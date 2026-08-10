@@ -1127,7 +1127,7 @@ export interface ConfigEditorHandle {
 
 export const ConfigEditor = React.forwardRef<ConfigEditorHandle, { serverId: number }>(
   ({ serverId }, ref) => {
-    const { showNotification } = useAppStore();
+    const { showNotification, setServers } = useAppStore();
 
     useImperativeHandle(ref, () => ({
       save: handleSave,
@@ -1284,6 +1284,13 @@ export const ConfigEditor = React.forwardRef<ConfigEditorHandle, { serverId: num
         }
         showNotification('success', 'Configuration saved successfully');
         setIsDirty(false);
+
+        // The global servers store (ports, slots, name, etc. shown everywhere from
+        // the top bar to the Firewall tab) doesn't refresh on its own -- without this,
+        // every other view keeps showing whatever was loaded when this page was first
+        // opened until the user navigates away and back.
+        const updatedServers = await tauriCommands.getServers();
+        setServers(updatedServers);
       } catch (e: any) {
         showNotification('error', `Failed to save configuration: ${e}`);
       }
@@ -1777,7 +1784,7 @@ export const ConfigEditor = React.forwardRef<ConfigEditorHandle, { serverId: num
                                       className="bg-primary-500/15 hover:bg-primary-500/25 text-primary-400 border border-primary-500/40 px-2.5 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all disabled:opacity-50 shrink-0"
                                       title="Find and assign an available port"
                                     >
-                                      Assign
+                                      Auto-Pick
                                     </button>
                                   )}
                                 </div>

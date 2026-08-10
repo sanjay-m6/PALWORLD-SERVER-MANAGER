@@ -520,7 +520,7 @@ export const RconConsole: React.FC<{ serverId: number }> = ({ serverId }) => {
       </div>
 
       {/* RIGHT COLUMN: Sidebar Controls */}
-      <div className="w-80 shrink-0 flex flex-col gap-5 overflow-y-auto custom-scrollbar select-none">
+      <div className="w-80 shrink-0 flex flex-col gap-5 overflow-y-auto custom-scrollbar select-none min-h-0">
         
         {/* Quick Announcements & Action Trigger */}
         <div className="glass-card border border-dark-750/30 bg-dark-900/60 p-5 rounded-xl space-y-4">
@@ -677,7 +677,7 @@ export const RconConsole: React.FC<{ serverId: number }> = ({ serverId }) => {
             </div>
 
             {sidebarTab === 'guide' ? (
-              <div className="flex-1 overflow-y-auto space-y-3.5 pr-1 custom-scrollbar max-h-[300px] text-xs text-dark-300">
+              <div className="space-y-3.5 pr-1 text-xs text-dark-300">
                 <div className="space-y-1.5">
                   <h4 className="font-bold text-[10px] uppercase text-primary-400 tracking-wider">1. RCON Prerequisites</h4>
                   <p className="text-[10px] leading-relaxed text-dark-400">
@@ -720,7 +720,7 @@ export const RconConsole: React.FC<{ serverId: number }> = ({ serverId }) => {
                   Click instant commands to run them immediately, or click parameter commands to pre-fill.
                 </p>
                 
-                <div className="flex flex-col gap-2 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar">
+                <div className="flex flex-col gap-2 pr-1">
                   {commandLibrary.map((cmd) => (
                     <button
                       key={cmd.syntax}

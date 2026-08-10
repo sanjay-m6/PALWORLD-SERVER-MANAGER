@@ -565,13 +565,15 @@ impl UpdateManager {
             log_to_console("💾 Creating pre-update backup of saves and configurations...");
             let app_dir = self.app_handle.path().app_data_dir().unwrap();
             let backup_dir = app_dir.join("backups").join(server_id.to_string());
-            
+            let metadata_json = { app_state.db.lock().ok().and_then(|db| db.get_server_metadata_json(server_id).ok()) };
+
             match BackupService::create_backup(
                 &install_path,
                 backup_dir.to_str().unwrap_or(""),
                 Some("Pre-Update"),
                 true,
                 true,
+                metadata_json.as_deref(),
             ) {
                 Ok((backup_path, size)) => {
                     log_to_console(&format!("✓ Backup created successfully: {:?} ({} bytes)", backup_path, size));
@@ -702,7 +704,9 @@ impl UpdateManager {
             log_to_console("❌ Update failed. Initiating automatic rollback of server data files...");
             
             if let Some((_backup_id, ref backup_path)) = backup_created {
-                match BackupService::restore_backup(backup_path.to_str().unwrap_or(""), &install_path) {
+                match BackupService::restore_backup(backup_path.to_str().unwrap_or(""), &install_path, |stage| {
+                    log_to_console(&format!("  Rollback: {}...", stage));
+                }) {
                     Ok(_) => {
                         log_to_console("✓ Rollback successful. Server save games and configurations restored.");
                     }

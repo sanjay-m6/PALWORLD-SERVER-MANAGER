@@ -2,7 +2,37 @@
 
 use crate::AppState;
 use crate::models::Backup;
-use tauri::{State, Manager};
+use tauri::{State, Manager, Emitter};
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreProgressPayload<'a> {
+    server_id: i64,
+    stage: &'a str,
+}
+
+// Matches log_watcher.rs's private LogEvent shape exactly (server_id/timestamp/level/
+// message, no rename) so it lands on the same "server-log" channel the frontend's
+// Logs tab already listens on -- restore breadcrumbs show up live in the same panel
+// the user is already watching, right alongside the game server's own log lines,
+// instead of only reaching startup.log where nothing in the app can display them.
+#[derive(Clone, serde::Serialize)]
+struct BackendLogEvent {
+    server_id: i64,
+    timestamp: String,
+    level: String,
+    message: String,
+}
+
+fn emit_restore_log(app_handle: &tauri::AppHandle, server_id: i64, level: &str, message: String) {
+    log::info!("[RESTORE] server={} {}", server_id, message);
+    let _ = app_handle.emit("server-log", BackendLogEvent {
+        server_id,
+        timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+        level: level.to_string(),
+        message: format!("[Backend] {}", message),
+    });
+}
 
 #[tauri::command]
 pub async fn create_backup(
@@ -10,9 +40,9 @@ pub async fn create_backup(
     server_id: i64,
     label: Option<String>,
 ) -> Result<Backup, String> {
-    let install_path = {
+    let (install_path, metadata_json) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_server_install_path(server_id)?
+        (db.get_server_install_path(server_id)?, db.get_server_metadata_json(server_id).ok())
     };
 
     let app_dir = state.app_handle.path().app_data_dir()
@@ -25,6 +55,7 @@ pub async fn create_backup(
         label.as_deref(),
         true,
         true,
+        metadata_json.as_deref(),
     )?;
 
     let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -56,41 +87,127 @@ pub async fn restore_backup(
     server_id: i64,
     backup_id: i64,
 ) -> Result<(), String> {
+    emit_restore_log(&state.app_handle, server_id, "info", format!("backup={} command received", backup_id));
+
+    emit_restore_log(&state.app_handle, server_id, "info", "waiting for state.db lock...".to_string());
     let (backup_path, install_path) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
+        emit_restore_log(&state.app_handle, server_id, "info", "state.db lock acquired".to_string());
+
         let conn = db.get_connection()?;
+        emit_restore_log(&state.app_handle, server_id, "info", "db connection acquired (inner conn lock)".to_string());
 
         let backup_path: String = conn.query_row(
             "SELECT file_path FROM backups WHERE id = ?1",
             [backup_id],
             |row| row.get(0),
         ).map_err(|e| format!("Backup not found: {}", e))?;
+        emit_restore_log(&state.app_handle, server_id, "info", format!("backup row found: file_path={}", backup_path));
+        // This was the actual deadlock: `conn` is a MutexGuard on Database's own
+        // internal `conn: Mutex<Connection>` (see db/mod.rs's get_connection()) --
+        // std::sync::Mutex is not reentrant, and db.get_server_install_path() below
+        // calls self.get_connection() again internally. With `conn` still alive here,
+        // that second lock attempt was made by the same OS thread that already held
+        // it, which blocks forever (not a panic, not a timeout -- just silently
+        // parked). And since the outer `state.db` guard (`db`) was never dropped
+        // either (the whole block never finished), every other command needing
+        // state.db -- including the window's own CloseRequested handler checking the
+        // "minimize to tray" setting -- would then also hang forever behind it. That
+        // explains the whole observed shape of this bug: restore gets stuck with zero
+        // further progress events, and the OS close button stops working too, even
+        // though the rest of the app (anything not touching the DB) stays responsive.
+        drop(conn);
 
         let install_path = db.get_server_install_path(server_id)?;
+        emit_restore_log(&state.app_handle, server_id, "info", format!("install_path resolved: {}", install_path));
         (backup_path, install_path)
     };
+    emit_restore_log(&state.app_handle, server_id, "info", "state.db lock released".to_string());
 
     // Ensure server is stopped
     if state.process_manager.is_server_running(server_id) {
+        emit_restore_log(&state.app_handle, server_id, "warning", "refused: still tracked as running".to_string());
         return Err("Server must be stopped before restoring a backup".to_string());
     }
 
-    // Check if another process for this server is already running on the OS from the same install directory
+    // Check if another process for this server is already running on the OS from the
+    // same install directory. Offloaded to the blocking pool -- see AppState.sys's
+    // doc comment; this specific check was directly in the path of every restore
+    // attempt, contending with whatever else was polling the same lock at the time.
+    emit_restore_log(&state.app_handle, server_id, "info", "starting OS-level running-process check".to_string());
     let install_path_lower = install_path.to_lowercase();
-    let is_already_running_on_system = {
-        let mut sys = state.sys.lock().map_err(|e| e.to_string())?;
+    let sys_arc = state.sys.clone();
+    let is_already_running_on_system = tokio::task::spawn_blocking(move || {
+        let mut sys = sys_arc.lock().map_err(|e| e.to_string())?;
         sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-        sys.processes().values().any(|p| {
+        Ok::<bool, String>(sys.processes().values().any(|p| {
             let exe_path = p.exe().map(|path| path.to_string_lossy().to_lowercase()).unwrap_or_default();
             let name = p.name().to_string_lossy().to_lowercase();
-            (name.contains("palserver") || exe_path.contains("palserver")) && exe_path.contains(&install_path_lower)
-        })
-    };
+            // starts_with (via process_belongs_to_install_path), not a raw substring
+            // check -- otherwise a running "Pal2" server would falsely be treated as
+            // belonging to "Pal" (its path contains "Pal"'s path as a prefix), which
+            // would wrongly block restoring a completely unrelated server's backup.
+            (name.contains("palserver") || exe_path.contains("palserver"))
+                && crate::services::server_lifecycle::process_belongs_to_install_path(&exe_path, &install_path_lower)
+        }))
+    }).await.map_err(|e| e.to_string())??;
+    emit_restore_log(&state.app_handle, server_id, "info", format!("OS-level check complete: already_running={}", is_already_running_on_system));
     if is_already_running_on_system {
+        emit_restore_log(&state.app_handle, server_id, "warning", "refused: OS-level process still running".to_string());
         return Err("Server must be stopped before restoring a backup (another server process is running on the system).".to_string());
     }
 
-    crate::services::backup_service::BackupService::restore_backup(&backup_path, &install_path)
+    // Relays real step-by-step progress to the UI via events instead of the whole
+    // restore being one opaque black-box call -- the frontend can show exactly
+    // which phase is happening (and, on failure, exactly which phase it failed in)
+    // rather than a single static "Restoring..." with no further information.
+    //
+    // Offloaded to the blocking pool: this does real, synchronous, potentially slow
+    // file I/O (opening/validating a zip archive, recursively clearing directories,
+    // extracting -- a real save can be many thousands of files), and previously ran
+    // straight on the async command's own worker thread with no spawn_blocking
+    // around it at all -- the same class of bug already fixed elsewhere in this pass
+    // (see AppState.sys's doc comment), just missed here because it's not a sysinfo
+    // scan.
+    emit_restore_log(&state.app_handle, server_id, "info", "invoking BackupService::restore_backup".to_string());
+    let app_handle = state.app_handle.clone();
+    let backup_path_for_blocking = backup_path.clone();
+    let install_path_for_blocking = install_path.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        crate::services::backup_service::BackupService::restore_backup(
+            &backup_path_for_blocking,
+            &install_path_for_blocking,
+            |stage| {
+                emit_restore_log(&app_handle, server_id, "info", format!("stage={}", stage));
+                let _ = app_handle.emit("restore-progress", RestoreProgressPayload { server_id, stage });
+            },
+        )
+    }).await.map_err(|e| e.to_string())?;
+    match &result {
+        Ok(()) => emit_restore_log(&state.app_handle, server_id, "info", "BackupService::restore_backup returned: ok".to_string()),
+        Err(e) => emit_restore_log(&state.app_handle, server_id, "error", format!("BackupService::restore_backup returned error: {}", e)),
+    }
+
+    match &result {
+        Ok(()) => {
+            let _ = state.app_handle.emit("restore-progress", RestoreProgressPayload { server_id, stage: "completed" });
+        }
+        Err(_) => {
+            let _ = state.app_handle.emit("restore-progress", RestoreProgressPayload { server_id, stage: "failed" });
+        }
+    }
+
+    result
+}
+
+#[tauri::command]
+pub async fn set_backup_protected(
+    state: State<'_, AppState>,
+    backup_id: i64,
+    protected: bool,
+) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.set_backup_protected(backup_id, protected)
 }
 
 #[tauri::command]
@@ -110,6 +227,11 @@ pub async fn delete_backup(
 }
 
 #[tauri::command]
+pub fn default_export_extension() -> String {
+    crate::services::backup_service::BackupService::default_export_extension().to_string()
+}
+
+#[tauri::command]
 pub async fn export_backup(
     state: State<'_, AppState>,
     backup_id: i64,
@@ -125,17 +247,11 @@ pub async fn export_backup(
         ).map_err(|e| format!("Backup not found: {}", e))?
     };
 
-    let src = std::path::Path::new(&file_path);
-    let dst = std::path::Path::new(&dest_path);
-
-    if !src.exists() {
+    if !std::path::Path::new(&file_path).exists() {
         return Err("Source backup file does not exist".to_string());
     }
 
-    std::fs::copy(src, dst)
-        .map_err(|e| format!("Failed to copy backup file: {}", e))?;
-
-    Ok(())
+    crate::services::backup_service::BackupService::export_backup(&file_path, &dest_path)
 }
 
 #[tauri::command]
@@ -214,38 +330,9 @@ pub async fn export_server_migration(
     server_id: i64,
     dest_path: String,
 ) -> Result<(), String> {
-    let server_data = {
+    let metadata_str = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        let conn = db.get_connection()?;
-        
-        let mut stmt = conn.prepare("SELECT name, description, game_port, rcon_port, rcon_enabled, rest_api_port, rest_api_enabled, max_players, admin_password, server_password, is_public, preset, startup_args, crossplay_platforms, auto_start, auto_restart_schedule, config_json, branch, auto_restart, run_as_admin, optimize_ram FROM servers WHERE id = ?1")
-            .map_err(|e| e.to_string())?;
-            
-        stmt.query_row([server_id], |row| {
-            Ok(serde_json::json!({
-                "name": row.get::<_, String>(0)?,
-                "description": row.get::<_, String>(1)?,
-                "game_port": row.get::<_, i64>(2)?,
-                "rcon_port": row.get::<_, i64>(3)?,
-                "rcon_enabled": row.get::<_, i64>(4)?,
-                "rest_api_port": row.get::<_, i64>(5)?,
-                "rest_api_enabled": row.get::<_, i64>(6)?,
-                "max_players": row.get::<_, i64>(7)?,
-                "admin_password": row.get::<_, String>(8)?,
-                "server_password": row.get::<_, String>(9)?,
-                "is_public": row.get::<_, i64>(10)?,
-                "preset": row.get::<_, String>(11)?,
-                "startup_args": row.get::<_, String>(12)?,
-                "crossplay_platforms": row.get::<_, String>(13)?,
-                "auto_start": row.get::<_, i64>(14)?,
-                "auto_restart_schedule": row.get::<_, String>(15)?,
-                "config_json": row.get::<_, String>(16)?,
-                "branch": row.get::<_, String>(17)?,
-                "auto_restart": row.get::<_, i64>(18)?,
-                "run_as_admin": row.get::<_, i64>(19)?,
-                "optimize_ram": row.get::<_, i64>(20)?,
-            }))
-        }).map_err(|e| format!("Server not found: {}", e))?
+        db.get_server_metadata_json(server_id)?
     };
 
     let install_path = {
@@ -268,8 +355,6 @@ pub async fn export_server_migration(
 
     zip.start_file("server_metadata.json", options)
         .map_err(|e| format!("Failed to start server_metadata.json in zip: {}", e))?;
-    let metadata_str = serde_json::to_string_pretty(&server_data)
-        .map_err(|e| format!("Failed to serialize server metadata: {}", e))?;
     use std::io::Write;
     zip.write_all(metadata_str.as_bytes())
         .map_err(|e| format!("Failed to write metadata to zip: {}", e))?;

@@ -488,9 +488,12 @@ async fn update_server_dashboard(
         }
     }
 
-    // Host Metrics
-    let (cpu_usage, used_ram, total_ram) = {
-        let mut sys = state.sys.lock().unwrap();
+    // Host Metrics. Offloaded to the blocking pool like the other sys refreshes --
+    // this runs on the same tokio::spawn'd background loop that periodically pushes
+    // dashboard updates, sharing the async worker pool with everything else.
+    let sys_arc = state.sys.clone();
+    let (cpu_usage, used_ram, total_ram) = tokio::task::spawn_blocking(move || {
+        let mut sys = sys_arc.lock().unwrap();
         sys.refresh_cpu_all();
         sys.refresh_memory();
         (
@@ -498,7 +501,7 @@ async fn update_server_dashboard(
             sys.used_memory() / 1024 / 1024,
             sys.total_memory() / 1024 / 1024,
         )
-    };
+    }).await.map_err(|e| e.to_string())?;
 
     let status_emoji = match server.status {
         crate::models::ServerStatus::Running | crate::models::ServerStatus::Online => "🟢 Online",

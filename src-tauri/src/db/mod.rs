@@ -292,6 +292,48 @@ impl Database {
         ).map_err(|e| format!("Server not found: {}", e))
     }
 
+    /// Snapshots every DB-only field needed to fully recreate this server entry
+    /// (ports, credentials, orchestration settings) as JSON. The game's own settings
+    /// are already captured via PalWorldSettings.ini when a backup includes the
+    /// Config folder, but this app's own orchestration settings (auto-start,
+    /// auto-restart, run-as-admin, preset, etc.) only exist in this database
+    /// otherwise -- embedding this snapshot in every backup means a backup is still
+    /// self-sufficient for repairing a server even if the database row itself is
+    /// ever lost, not just if the install directory is damaged.
+    pub fn get_server_metadata_json(&self, server_id: i64) -> Result<String, String> {
+        let conn = self.get_connection()?;
+        let mut stmt = conn.prepare("SELECT name, description, game_port, rcon_port, rcon_enabled, rest_api_port, rest_api_enabled, max_players, admin_password, server_password, is_public, preset, startup_args, crossplay_platforms, auto_start, auto_restart_schedule, config_json, branch, auto_restart, run_as_admin, optimize_ram FROM servers WHERE id = ?1")
+            .map_err(|e| e.to_string())?;
+
+        let data = stmt.query_row([server_id], |row| {
+            Ok(serde_json::json!({
+                "name": row.get::<_, String>(0)?,
+                "description": row.get::<_, String>(1)?,
+                "game_port": row.get::<_, i64>(2)?,
+                "rcon_port": row.get::<_, i64>(3)?,
+                "rcon_enabled": row.get::<_, i64>(4)?,
+                "rest_api_port": row.get::<_, i64>(5)?,
+                "rest_api_enabled": row.get::<_, i64>(6)?,
+                "max_players": row.get::<_, i64>(7)?,
+                "admin_password": row.get::<_, String>(8)?,
+                "server_password": row.get::<_, String>(9)?,
+                "is_public": row.get::<_, i64>(10)?,
+                "preset": row.get::<_, String>(11)?,
+                "startup_args": row.get::<_, String>(12)?,
+                "crossplay_platforms": row.get::<_, String>(13)?,
+                "auto_start": row.get::<_, i64>(14)?,
+                "auto_restart_schedule": row.get::<_, String>(15)?,
+                "config_json": row.get::<_, String>(16)?,
+                "branch": row.get::<_, String>(17)?,
+                "auto_restart": row.get::<_, i64>(18)?,
+                "run_as_admin": row.get::<_, i64>(19)?,
+                "optimize_ram": row.get::<_, i64>(20)?,
+            }))
+        }).map_err(|e| format!("Server not found: {}", e))?;
+
+        serde_json::to_string_pretty(&data).map_err(|e| e.to_string())
+    }
+
     // ─── Backup CRUD ────────────────────────────────────────────────────────
 
     pub fn create_backup(&self, server_id: i64, backup_type: &str, file_path: &str, size: i64, label: Option<&str>) -> Result<i64, String> {
@@ -334,18 +376,40 @@ impl Database {
         Ok(backups.filter_map(|r| r.ok()).collect())
     }
 
+    /// Deletes a backup, refusing if it's marked protected. `is_protected` exists in
+    /// the schema specifically so a user can mark a backup as "do not delete" -- e.g.
+    /// the one pre-update backup they actually trust, or their only backup of a
+    /// world they can't afford to lose -- and have that actually enforced here rather
+    /// than being just a label. Callers that need to force-delete a protected backup
+    /// must unprotect it first via `set_backup_protected`, a deliberate extra step.
     pub fn delete_backup(&self, backup_id: i64) -> Result<String, String> {
         let conn = self.get_connection()?;
-        let file_path: String = conn.query_row(
-            "SELECT file_path FROM backups WHERE id = ?1",
+        let (file_path, is_protected): (String, bool) = conn.query_row(
+            "SELECT file_path, is_protected FROM backups WHERE id = ?1",
             [backup_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         ).map_err(|e| format!("Backup not found: {}", e))?;
+
+        if is_protected {
+            return Err("This backup is protected and cannot be deleted. Remove protection first if you're sure you want to delete it.".to_string());
+        }
 
         conn.execute("DELETE FROM backups WHERE id = ?1", params![backup_id])
             .map_err(|e| e.to_string())?;
 
         Ok(file_path)
+    }
+
+    pub fn set_backup_protected(&self, backup_id: i64, protected: bool) -> Result<(), String> {
+        let conn = self.get_connection()?;
+        let updated = conn.execute(
+            "UPDATE backups SET is_protected = ?1 WHERE id = ?2",
+            params![protected, backup_id],
+        ).map_err(|e| e.to_string())?;
+        if updated == 0 {
+            return Err("Backup not found".to_string());
+        }
+        Ok(())
     }
 
     // ─── Scheduler Tasks ────────────────────────────────────────────────────
@@ -815,5 +879,54 @@ mod tests {
         // INSERT OR IGNORE seed rows actually ran during Database::new.
         let (db, _tmp) = test_db();
         assert_eq!(db.get_setting("steamcmd_path").unwrap(), Some(String::new()));
+    }
+
+    #[test]
+    fn test_delete_backup_refuses_when_protected() {
+        let (db, _tmp) = test_db();
+        let server_id = db.create_server(&sample_request("Protected Backup Server"), "{}").unwrap();
+        let backup_id = db.create_backup(server_id, "manual", "/tmp/fake_backup.zip", 1024, Some("Important")).unwrap();
+
+        db.set_backup_protected(backup_id, true).unwrap();
+
+        let result = db.delete_backup(backup_id);
+        assert!(result.is_err(), "a protected backup must not be deletable");
+
+        // Must genuinely still be there, not deleted despite the error.
+        let backups = db.get_backups(server_id).unwrap();
+        assert!(backups.iter().any(|b| b.id == backup_id));
+    }
+
+    #[test]
+    fn test_delete_backup_succeeds_after_unprotecting() {
+        let (db, _tmp) = test_db();
+        let server_id = db.create_server(&sample_request("Unprotect Server"), "{}").unwrap();
+        let backup_id = db.create_backup(server_id, "manual", "/tmp/fake_backup.zip", 1024, Some("Temp")).unwrap();
+
+        db.set_backup_protected(backup_id, true).unwrap();
+        db.set_backup_protected(backup_id, false).unwrap();
+
+        let result = db.delete_backup(backup_id);
+        assert!(result.is_ok(), "deletion must succeed once protection is removed");
+
+        let backups = db.get_backups(server_id).unwrap();
+        assert!(!backups.iter().any(|b| b.id == backup_id));
+    }
+
+    #[test]
+    fn test_delete_backup_unprotected_by_default() {
+        // New backups must not accidentally start protected -- that would silently
+        // block the normal delete flow for every backup ever created.
+        let (db, _tmp) = test_db();
+        let server_id = db.create_server(&sample_request("Default Protection Server"), "{}").unwrap();
+        let backup_id = db.create_backup(server_id, "manual", "/tmp/fake_backup.zip", 1024, None).unwrap();
+
+        assert!(db.delete_backup(backup_id).is_ok());
+    }
+
+    #[test]
+    fn test_set_backup_protected_errors_on_unknown_backup() {
+        let (db, _tmp) = test_db();
+        assert!(db.set_backup_protected(999999, true).is_err());
     }
 }

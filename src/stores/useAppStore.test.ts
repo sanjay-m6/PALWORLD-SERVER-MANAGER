@@ -177,3 +177,15 @@ describe('toggleSidebar', () => {
     expect(useAppStore.getState().sidebarCollapsed).toBe(false);
   });
 });
+
+describe('setDebugMode', () => {
+  it('updates the store and persists to localStorage', () => {
+    useAppStore.getState().setDebugMode(true);
+    expect(useAppStore.getState().debugMode).toBe(true);
+    expect(localStorage.getItem('debug_mode')).toBe('true');
+
+    useAppStore.getState().setDebugMode(false);
+    expect(useAppStore.getState().debugMode).toBe(false);
+    expect(localStorage.getItem('debug_mode')).toBe('false');
+  });
+});

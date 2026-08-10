@@ -135,6 +135,13 @@ struct TrackedProcess {
     launched_admin_password: String,
 }
 
+// Clone is cheap and intentional: every field is itself an Arc (AppHandle is
+// internally Arc-backed) or an Arc<Mutex<..>>, so a clone is just a handle to the
+// same shared state. This lets callers move an owned ProcessManager into
+// tokio::task::spawn_blocking -- needed because stop_server() below does multi-second
+// std::thread::sleep()s waiting for graceful process shutdown, which must never run
+// directly on a Tokio async worker thread.
+#[derive(Clone)]
 pub struct ProcessManager {
     app_handle: AppHandle,
     processes: Arc<Mutex<HashMap<i64, TrackedProcess>>>,
@@ -669,7 +676,13 @@ impl ProcessManager {
                         true
                     } else if let Ok(db) = state.db.lock() {
                         if let Ok(install_path) = db.get_server_install_path(server_id) {
-                            if let Some(actual_pid) = crate::services::server_lifecycle::find_os_process_for_install_path(&state, &install_path) {
+                            // Safe to block here: this closure already runs on its own
+                            // dedicated std::thread (the crash monitor loop), not on a
+                            // Tokio worker, so bridging into the async helper via
+                            // block_on doesn't starve anything.
+                            if let Some(actual_pid) = tauri::async_runtime::block_on(
+                                crate::services::server_lifecycle::find_os_process_for_install_path(&state, &install_path)
+                            ) {
                                 log::info!("[PROCESS] Auto-resolved running server PID for server {} from {} to {}", server_id, pid, actual_pid);
                                 pid = actual_pid;
                                 {

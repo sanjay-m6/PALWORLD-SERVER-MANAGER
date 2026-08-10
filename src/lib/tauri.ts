@@ -10,7 +10,7 @@ export const tauriCommands = {
   getServers: () => invoke<Server[]>('get_servers'),
   createServer: (request: any) => invoke<Server>('create_server', { request }),
   deleteServer: (serverId: number, backupFirst: boolean, deleteFiles: boolean) =>
-    invoke<void>('delete_server', { serverId, backupFirst, deleteFiles }),
+    invoke<string | null>('delete_server', { serverId, backupFirst, deleteFiles }),
   startServer: (serverId: number) => invoke<void>('start_server', { serverId }),
   stopServer: (serverId: number, force: boolean) =>
     invoke<void>('stop_server', { serverId, force }),
@@ -73,8 +73,11 @@ export const tauriCommands = {
   restoreBackup: (serverId: number, backupId: number) =>
     invoke<void>('restore_backup', { serverId, backupId }),
   deleteBackup: (backupId: number) => invoke<void>('delete_backup', { backupId }),
+  setBackupProtected: (backupId: number, isProtected: boolean) =>
+    invoke<void>('set_backup_protected', { backupId, protected: isProtected }),
   exportBackup: (backupId: number, destPath: string) =>
     invoke<void>('export_backup', { backupId, destPath }),
+  defaultExportExtension: () => invoke<string>('default_export_extension'),
   importBackup: (serverId: number, sourcePath: string, label?: string) =>
     invoke<any>('import_backup', { serverId, sourcePath, label }),
   exportServerMigration: (serverId: number, destPath: string) =>
@@ -102,6 +105,10 @@ export const tauriCommands = {
     invoke<any>('check_for_server_updates', { serverId }),
   openFolder: (path: string) =>
     invoke<void>('open_folder', { path }),
+  logFrontendDebug: (message: string) =>
+    invoke<void>('log_frontend_debug', { message }),
+  pathExists: (path: string) =>
+    invoke<boolean>('path_exists', { path }),
   getServerExtendedDetails: (serverId: number) =>
     invoke<any>('get_server_extended_details', { serverId }),
   parseExistingServerConfig: (installPath: string) =>

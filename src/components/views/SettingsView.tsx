@@ -7,7 +7,7 @@ import { RunningPal } from '../ui/RunningPal';
 import { useI18nStore, LANGUAGES } from '../../lib/i18n';
 
 export const SettingsView: React.FC = () => {
-  const { showNotification, appVersion } = useAppStore();
+  const { showNotification, appVersion, debugMode, setDebugMode } = useAppStore();
   const { language, setLanguage, t } = useI18nStore();
   const [minimizedToTray, setMinimizedToTray] = useState(false);
   const [steamcmdPath, setSteamcmdPath] = useState('');
@@ -262,6 +262,29 @@ export const SettingsView: React.FC = () => {
               >
                 <div
                   className={`absolute top-0.5 w-4 h-4 rounded-full transition-all ${minimizedToTray ? 'left-5 bg-primary-400' : 'left-0.5 bg-dark-500'
+                    }`}
+                />
+              </button>
+            </div>
+
+            {/* Debug Mode -- applies immediately, no Save Settings needed, since it's
+                purely client-side (localStorage) with no backend round-trip. */}
+            <div className="flex items-center justify-between py-2 border-b border-dark-800/40">
+              <div>
+                <label className="text-xs text-dark-200 font-semibold block">Debug Mode</label>
+                <span className="text-[10px] text-dark-400">
+                  Logs detailed step-by-step timing to the developer console for slow or hung operations (e.g. exporting/restoring backups). Enable this before reproducing an issue, then check the console.
+                </span>
+              </div>
+              <button
+                onClick={() => setDebugMode(!debugMode)}
+                className={`w-10 h-5 rounded-full transition-all relative shrink-0 ml-4 ${debugMode
+                    ? 'bg-primary-500/30 border border-primary-500/50'
+                    : 'bg-dark-700/50 border border-dark-600/30'
+                  }`}
+              >
+                <div
+                  className={`absolute top-0.5 w-4 h-4 rounded-full transition-all ${debugMode ? 'left-5 bg-primary-400' : 'left-0.5 bg-dark-500'
                     }`}
                 />
               </button>
