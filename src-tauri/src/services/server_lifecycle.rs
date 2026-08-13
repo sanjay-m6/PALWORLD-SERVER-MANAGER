@@ -150,17 +150,40 @@ impl ServerLifecycleService {
         // anything) that our database has no idea about. A port that isn't actually
         // free here is exactly what leads Palworld to silently fall back to whatever
         // port it finds free instead of the one we told it to use.
-        if !crate::services::network::NetworkUtils::is_udp_port_available(game_port) {
-            return Err(format!("Game Port {} (UDP) is already in use by another process on this machine. Please choose a different port or stop the conflicting process.", game_port));
+        // Real, OS-level bind checks -- not just a lookup against our own database --
+        // since this machine may be running other software (another game server,
+        // anything) that our database has no idea about. Retry up to 5 times (1s interval)
+        // to handle OS socket TIME_WAIT cleanup during rapid stops/restarts.
+        let mut ports_ready = false;
+        for attempt in 1..=5 {
+            let game_free = crate::services::network::NetworkUtils::is_udp_port_available(game_port);
+            let query_free = crate::services::network::NetworkUtils::is_udp_port_available(query_port);
+            let rcon_free = crate::services::network::NetworkUtils::is_tcp_port_available(rcon_port);
+            let rest_free = !config.rest_api_enabled || crate::services::network::NetworkUtils::is_tcp_port_available(rest_api_port);
+
+            if game_free && query_free && rcon_free && rest_free {
+                ports_ready = true;
+                break;
+            }
+            if attempt < 5 {
+                log::info!("[LIFECYCLE] Ports not yet available on attempt {}/5, waiting 1s for OS socket cleanup...", attempt);
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
         }
-        if !crate::services::network::NetworkUtils::is_udp_port_available(query_port) {
-            return Err(format!("Query Port {} (UDP) is already in use by another process on this machine. Please choose a different Query Port or stop the conflicting process.", query_port));
-        }
-        if !crate::services::network::NetworkUtils::is_tcp_port_available(rcon_port) {
-            return Err(format!("RCON Port {} (TCP) is already in use by another process on this machine. Please choose a different RCON port or stop the conflicting process.", rcon_port));
-        }
-        if config.rest_api_enabled && !crate::services::network::NetworkUtils::is_tcp_port_available(rest_api_port) {
-            return Err(format!("REST API Port {} (TCP) is already in use by another process on this machine. Please choose a different REST API port or stop the conflicting process.", rest_api_port));
+
+        if !ports_ready {
+            if !crate::services::network::NetworkUtils::is_udp_port_available(game_port) {
+                return Err(format!("Game Port {} (UDP) is already in use by another process on this machine. Please choose a different port or stop the conflicting process.", game_port));
+            }
+            if !crate::services::network::NetworkUtils::is_udp_port_available(query_port) {
+                return Err(format!("Query Port {} (UDP) is already in use by another process on this machine. Please choose a different Query Port or stop the conflicting process.", query_port));
+            }
+            if !crate::services::network::NetworkUtils::is_tcp_port_available(rcon_port) {
+                return Err(format!("RCON Port {} (TCP) is already in use by another process on this machine. Please choose a different RCON port or stop the conflicting process.", rcon_port));
+            }
+            if config.rest_api_enabled && !crate::services::network::NetworkUtils::is_tcp_port_available(rest_api_port) {
+                return Err(format!("REST API Port {} (TCP) is already in use by another process on this machine. Please choose a different REST API port or stop the conflicting process.", rest_api_port));
+            }
         }
 
         crate::services::config_generator::ConfigGenerator::write_config(&install_path, &config, optimize_ram)?;
@@ -272,8 +295,8 @@ impl ServerLifecycleService {
             let pm = state.process_manager.clone();
             let reason_clone = reason.clone();
             let _ = tokio::task::spawn_blocking(move || pm.stop_server(server_id, reason_clone)).await;
+            kill_stray_processes_for_install_path(state, &install_path).await;
         }
-        kill_stray_processes_for_install_path(state, &install_path).await;
 
         // Confirm the process is actually gone before declaring victory.
         // Wait up to 8 seconds (16 x 500ms) to allow process exit & file flushing to complete cleanly.
@@ -289,6 +312,9 @@ impl ServerLifecycleService {
         } else {
             confirmed_stopped = true;
         }
+
+        // Give OS sockets a short 1s window to clear out TIME_WAIT state before marking stopped in DB
+        tokio::time::sleep(Duration::from_secs(1)).await;
 
         let db = state.db.lock().map_err(|e| e.to_string())?;
         if confirmed_stopped {
@@ -421,21 +447,50 @@ async fn execute_graceful_shutdown_sequence(app_handle: &AppHandle, state: &AppS
             Err(_) => 0,
         };
 
-        if player_count > 0 {
-            log::info!("[LIFECYCLE] Active players detected. Sending countdown via REST API.");
-            if client.shutdown(30, "Server_stopping_in_30_seconds!").await.is_ok() {
-                tokio::time::sleep(Duration::from_secs(33)).await;
+        let pid_opt = state.process_manager.get_server_pid(server_id);
+
+        log::info!("[LIFECYCLE] Requesting world save via REST API before shutdown...");
+        if let Err(e) = client.save_world().await {
+            log::warn!("[LIFECYCLE] Pre-shutdown REST API save_world warning: {}", e);
+        } else {
+            log::info!("[LIFECYCLE] World save requested successfully via REST API.");
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        let (wait_time, message) = if player_count > 0 {
+            log::info!("[LIFECYCLE] Active players detected ({}). Sending 30s countdown via REST API.", player_count);
+            (30, "Server_stopping_in_30_seconds!")
+        } else {
+            (1, "Server_stopping_now!")
+        };
+
+        if client.shutdown(wait_time, message).await.is_ok() {
+            let poll_attempts = (wait_time + 10) * 2;
+            for _ in 0..poll_attempts {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if let Some(pid) = pid_opt {
+                    if !state.process_manager.is_process_alive(pid) {
+                        log::info!("[LIFECYCLE] Process (PID {}) exited cleanly after REST API shutdown.", pid);
+                        return true;
+                    }
+                } else if !state.process_manager.is_server_running(server_id) {
+                    return true;
+                }
+            }
+            if let Some(pid) = pid_opt {
+                if !state.process_manager.is_process_alive(pid) {
+                    return true;
+                }
+            } else {
                 return true;
             }
-        } else if client.shutdown(1, "Server_stopping_now!").await.is_ok() {
-            tokio::time::sleep(Duration::from_secs(4)).await;
-            return true;
         }
     }
 
     if rcon_enabled {
         if let Some(rcon_state) = app_handle.try_state::<crate::commands::rcon::RconState>() {
             if rcon_state.0.connect(server_id, &host, rcon_port, &admin_password).await.is_ok() {
+                let pid_opt = state.process_manager.get_server_pid(server_id);
                 let mut player_count = 0;
                 if let Ok(response) = rcon_state.0.send_command(server_id, "ShowPlayers").await {
                     let players = crate::services::rcon::RconService::parse_player_list(&response);
@@ -448,15 +503,31 @@ async fn execute_graceful_shutdown_sequence(app_handle: &AppHandle, state: &AppS
                     tokio::time::sleep(Duration::from_secs(15)).await;
                     let _ = rcon_state.0.send_command(server_id, "Broadcast Server_stopping_in_15_seconds!").await;
                     tokio::time::sleep(Duration::from_secs(10)).await;
-                    let _ = rcon_state.0.send_command(server_id, "Save").await;
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    let _ = rcon_state.0.send_command(server_id, "Shutdown 1 Server_stopping_now!").await;
-                    tokio::time::sleep(Duration::from_secs(4)).await;
-                    return true;
+                }
+
+                log::info!("[LIFECYCLE] Triggering RCON Save command...");
+                let _ = rcon_state.0.send_command(server_id, "Save").await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+
+                log::info!("[LIFECYCLE] Triggering RCON Shutdown command...");
+                let _ = rcon_state.0.send_command(server_id, "Shutdown 1 Server_stopping_now!").await;
+
+                for _ in 0..20 {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    if let Some(pid) = pid_opt {
+                        if !state.process_manager.is_process_alive(pid) {
+                            log::info!("[LIFECYCLE] Process (PID {}) exited cleanly after RCON shutdown.", pid);
+                            return true;
+                        }
+                    } else if !state.process_manager.is_server_running(server_id) {
+                        return true;
+                    }
+                }
+                if let Some(pid) = pid_opt {
+                    if !state.process_manager.is_process_alive(pid) {
+                        return true;
+                    }
                 } else {
-                    let _ = rcon_state.0.send_command(server_id, "Save").await;
-                    let _ = rcon_state.0.send_command(server_id, "Shutdown 1 Server_stopping_now!").await;
-                    tokio::time::sleep(Duration::from_secs(4)).await;
                     return true;
                 }
             }

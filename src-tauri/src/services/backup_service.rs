@@ -609,7 +609,7 @@ mod tests {
             let path = backup_dir.path().join(format!("backup_{}.zip", i));
             fs::write(&path, "x").unwrap();
             let mtime = now - Duration::from_secs((5 - i) * 60); // i=0 oldest, i=4 newest
-            let file = fs::File::open(&path).unwrap();
+            let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
             file.set_modified(mtime).unwrap();
             paths.push(path);
         }

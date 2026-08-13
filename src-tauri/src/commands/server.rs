@@ -6,16 +6,15 @@ use crate::services::config_generator::ConfigGenerator;
 use tauri::{State, Manager};
 use crate::services::process_manager::StopReason;
 
-/// A server whose current status is one `ServerLifecycleService` is already actively
-/// driving (currently just "stopping" -- a restart's stop phase passes through this
-/// same status too) must never be touched by self-heal/adopt reconciliation.
-/// `ServerLifecycleService` can untrack a process a few seconds before the real OS
-/// process actually exits (e.g. during a graceful RCON/REST save-and-shutdown), and
-/// self-heal re-adopting it during that window spawns a fresh crash monitor with no
-/// memory that the stop was intentional -- which then reports the process's real,
-/// expected exit moments later as a crash and can trigger auto-restart.
+/// A server whose current status is one `ServerLifecycleService` or `UpdateManager` is
+/// actively driving ("stopping", "restarting", or "updating") must never be touched by
+/// self-heal/adopt reconciliation. `ServerLifecycleService` can untrack a process a few
+/// seconds before the real OS process actually exits (e.g. during a graceful RCON/REST
+/// save-and-shutdown), and self-heal re-adopting it during that window spawns a fresh
+/// crash monitor with no memory that the stop was intentional -- which then reports the
+/// process's real, expected exit moments later as a crash and can trigger auto-restart.
 fn self_heal_should_skip(status: &str) -> bool {
-    status == "stopping"
+    status == "stopping" || status == "restarting" || status == "updating"
 }
 
 #[tauri::command]
@@ -974,21 +973,25 @@ mod self_heal_tests {
     #[test]
     fn test_self_heal_should_skip_a_server_that_is_stopping() {
         assert!(self_heal_should_skip("stopping"));
+        assert!(self_heal_should_skip("restarting"));
+        assert!(self_heal_should_skip("updating"));
     }
 
     #[test]
     fn test_self_heal_should_skip_covers_the_real_status_display_string() {
         // Guards the actual call site: get_servers() calls this with
-        // server.status.to_string(), so the check must match ServerStatus::Stopping's
+        // server.status.to_string(), so the check must match ServerStatus's
         // real Display output, not just a hand-typed literal that could drift from it.
         assert!(self_heal_should_skip(&crate::models::ServerStatus::Stopping.to_string()));
+        assert!(self_heal_should_skip(&crate::models::ServerStatus::Restarting.to_string()));
+        assert!(self_heal_should_skip(&crate::models::ServerStatus::Updating.to_string()));
     }
 
     #[test]
-    fn test_self_heal_does_not_skip_stable_or_other_transitional_statuses() {
+    fn test_self_heal_does_not_skip_stable_statuses() {
         // Self-heal must still run for every status it's actually meant to correct --
         // this fix must not become a blanket "never self-heal" regression.
-        for status in ["running", "online", "stopped", "crashed", "starting", "restarting", "updating"] {
+        for status in ["running", "online", "stopped", "crashed", "starting"] {
             assert!(!self_heal_should_skip(status), "expected self-heal to run for status '{}'", status);
         }
     }

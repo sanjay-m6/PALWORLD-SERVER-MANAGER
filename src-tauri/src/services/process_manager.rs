@@ -464,8 +464,13 @@ impl ProcessManager {
                 .creation_flags(CREATE_NO_WINDOW)
                 .output();
 
-            // Wait a moment for graceful shutdown
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            // Poll for graceful shutdown (up to 6 seconds, 12 x 500ms)
+            for _ in 0..12 {
+                if !self.is_process_alive(pid) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
 
             // Force kill tree without elevation if still running
             if self.is_process_alive(pid) {
@@ -627,6 +632,20 @@ impl ProcessManager {
 
     /// Adopt an existing running process on the OS
     pub fn adopt_server_process(&self, server_id: i64, pid: u32, admin_password: &str) {
+        if let Some(state) = self.app_handle.try_state::<crate::AppState>() {
+            if let Ok(db) = state.db.lock() {
+                if let Ok(servers) = db.get_all_servers() {
+                    if let Some(server) = servers.iter().find(|s| s.id == server_id) {
+                        let st = server.status.to_string();
+                        if st == "stopping" || st == "restarting" || st == "updating" {
+                            log::info!("[PROCESS] Skipping adoption of server {} (PID {}) because status is '{}'", server_id, pid, st);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
         let mut processes = self.processes.lock().unwrap();
         if processes.contains_key(&server_id) {
             return; // Already tracked

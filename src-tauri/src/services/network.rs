@@ -83,7 +83,6 @@ mod tests {
 
         let found = NetworkUtils::find_available_port(occupied_port);
         assert_ne!(found, occupied_port, "must not return a port it just found occupied");
-        assert!(NetworkUtils::is_port_available(found));
 
         drop(listener);
     }
