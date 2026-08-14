@@ -88,17 +88,22 @@ jobs:
           releaseBody: |
             ## 🎮 Palworld Server Manager v__VERSION__
 
-            ### 🚀 New Features & Enhancements
-            - **Donation Box Suppression**: Added "Never Show Again" and "Don't show again on startup" options to suppress startup donation alerts.
-            - **Sidebar Footer Donation Links**: Integrated `❤️ Donate` link in the left sidebar footer for both expanded and collapsed navigation views.
-            - **About & Support Section**: Added an About & Support Development section in SettingsView featuring Ko-fi, PayPal, and GitHub Sponsors links, along with a toggle for periodic donation reminders.
-            - **Developer Contribution Guide**: Created `CONTRIBUTING.md` outlining repository guidelines, local development setup, testing standards, and PR workflows.
+            ### 🚀 Modernized UI & UX Aesthetics
+            - **Cyber-Dark & Glassmorphism 2.0**: Complete frontend aesthetic overhaul with deep obsidian slate palette, glowing cyber-cyan & emerald accents, refined borders, and specular lighting.
+            - **Multi-Server Command Hub**: Re-engineered the dashboard action bar into a sleek cyber dock with live status indicators, "Start All", "Stop All", and "Configure Firewall" controls.
+            - **Redesigned Stat Metric Cards**: Rebalanced card hierarchy with top-right glowing icon badges and bottom monospace values with contextual status pill chips.
+            - **Live Performance Area Charts**: Smooth SVG bezier curves with multi-stop glowing gradient fills, live metric indicators, and monospace Min/Avg/Max stats footer.
+            - **Modern Server Node Cards**: Redesigned server cards with live pulsing status beacons, metadata chips (Ports, Max Players, Lifecycle State, Real Uptime), slim resource progress meters, and dedicated power/management action docks.
+            - **Polished Sidebar & TitleBar**: Added floating navigation glass pills with glowing cyan active states, clean server item list with options dropdowns, and integrated window controls.
 
-            ### 🐛 Bug Fixes & Stability
-            - **Server Presets Dropdown Z-Index & Hover**: Resolved z-index stacking on the top header toolbar so Server Presets dropdown floats on top of the search bar without closing during mouse hover or selection.
-            - **Single-Instance Application Focus**: Fixed multi-instance application launching. Subsequent launch attempts now un-minimize, restore, and focus the running manager window instead of spawning duplicate processes or crash popups.
-            - **Backup Import Database Constraint**: Fixed SQLite `CHECK constraint failed: backup_type IN ('manual','auto','pre_update','pre_delete')` error when importing save files.
-            - **Backup Restoration & World GUID Auto-Sync**: Fixed backup extraction path normalization and added auto-detection/syncing of restored World GUID (`DedicatedServerName`) in `PalWorldSettings.ini` so world data and player characters load properly after migration.
+            ### ⚡ RCON Synchronization & Connection Stability
+            - **Initial RCON Command Reliability**: Fixed `Failed to read RCON response size (os error 10053)` on initial commands by automatically draining trailing auth response packets from the socket buffer.
+            - **Automatic Transparent Reconnect & Retry**: Added proactive auto-reconnect and command retry upon encountering stale/dead RCON sockets (`early eof`, idle server timeouts).
+
+            ### 🛠️ Server Lifecycle & Clean Shutdown Fixes
+            - **Clean Shutdown & Save Preservation**: Resolved unclean shutdowns and save rollbacks during STOP/RESTART by adding a 3s flush buffer post-save and increasing graceful shutdown polling to 40 seconds.
+            - **Restart Flow Reliability**: Fixed RESTART sequence to keep server status in transitioning state, suppressed duplicate Discord "Server Stopped" notifications, and reliably brought the server process back online.
+            - **Self-Healing Timeout Guard**: Increased watchdog threshold from 30s to 60s and ignored valid transitioning states (`stopping`, `restarting`, `updating`, `starting`) to prevent premature crash detection.
 
             ---
             _Developed by Sanjay._

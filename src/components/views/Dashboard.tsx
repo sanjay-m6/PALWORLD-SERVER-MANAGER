@@ -710,29 +710,34 @@ export const Dashboard: React.FC = () => {
   ).length;
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 space-y-6 animate-fade-in text-dark-50">
+    <div className="flex-1 overflow-y-auto p-6 space-y-6 animate-fade-in text-slate-100">
       
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">{t('nav.dashboard')}</h1>
-          <p className="text-xs text-dark-400 mt-1">
-            Global control center for dedicated Palworld servers.
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-extrabold tracking-tight text-white">{t('nav.dashboard')}</h1>
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+              {servers.length} {servers.length === 1 ? 'Node' : 'Nodes'} • {runningCount} Active
+            </span>
+          </div>
+          <p className="text-xs text-slate-400 mt-1">
+            Global control center and orchestrator for dedicated Palworld servers.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <button
             onClick={handleImportServerMigration}
-            className="btn-ghost border border-dark-700/60 hover:border-dark-600 rounded-lg text-xs py-2 px-4 whitespace-nowrap flex items-center gap-1.5 transition-all text-primary-400 font-semibold"
+            className="btn-secondary rounded-xl text-xs py-2 px-4 whitespace-nowrap flex items-center gap-2 transition-all font-semibold"
           >
-            <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5">
+            <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 text-cyan-400">
               <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM6.293 6.707A1 1 0 017.707 6.707L9 8.000V3a1 1 0 112 0v5.000l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" />
             </svg>
             <span>Import Server</span>
           </button>
           <button
             onClick={() => setCurrentView('create-server')}
-            className="btn-primary flex items-center gap-1.5 px-4 py-2 text-xs font-semibold"
+            className="btn-primary flex items-center gap-2 px-5 py-2 text-xs font-bold rounded-xl"
           >
             <span>+ {t('nav.createServer')}</span>
           </button>
@@ -742,30 +747,30 @@ export const Dashboard: React.FC = () => {
       <SponsorBanner />
 
       {/* Global Toolbar Control Panel */}
-      <div className="glass-card p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-dark-900/25 border-l-4 border-l-primary-500 shadow-md animate-slide-in [animation-delay:50ms]">
+      <div className="cyber-dock flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border-l-4 border-l-cyan-400 animate-slide-in [animation-delay:50ms]">
         <div>
-          <h3 className="text-xs font-bold text-dark-200 uppercase tracking-wider flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-primary-500 animate-pulse" />
-            Multi-Server Command Console
+          <h3 className="text-xs font-extrabold text-slate-100 uppercase tracking-wider flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shadow-sm shadow-cyan-400" />
+            Multi-Server Command Hub
           </h3>
-          <p className="text-[10px] text-dark-500 mt-0.5 font-medium">Orchestrate configurations and lifecycle states across all configured server nodes.</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">Orchestrate lifecycle states and firewall rules across all configured server nodes.</p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap text-dark-100">
+        <div className="flex items-center gap-2 flex-wrap text-slate-100">
           <button
             onClick={handleStartAll}
-            className="btn-success text-[10px] px-3.5 py-1.5 font-bold uppercase tracking-wider flex items-center gap-1 hover:shadow-success-500/20"
+            className="btn-success text-[10px] px-4 py-2 font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-sm"
           >
             <PlayIcon /> Start All
           </button>
           <button
             onClick={handleStopAll}
-            className="btn-danger text-[10px] px-3.5 py-1.5 font-bold uppercase tracking-wider flex items-center gap-1 hover:shadow-error-500/20"
+            className="btn-danger text-[10px] px-4 py-2 font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-sm"
           >
             <StopIcon /> Stop All
           </button>
           <button
             onClick={handleFirewallAll}
-            className="btn-ghost text-[10px] px-3.5 py-1.5 font-bold uppercase tracking-wider flex items-center gap-1 border border-dark-700/50 hover:border-dark-600"
+            className="btn-secondary text-[10px] px-4 py-2 font-bold uppercase tracking-wider flex items-center gap-1.5"
           >
             <ShieldIcon /> Configure Firewall
           </button>
@@ -773,71 +778,101 @@ export const Dashboard: React.FC = () => {
       </div>
 
       {/* Quick Stats Panel */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         {/* Total Servers */}
-        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in [animation-delay:100ms]">
-          <div>
-            <div className="text-[10px] font-bold text-dark-400 uppercase tracking-wider">
+        <div className="glass-card p-3.5 border border-white/[0.07] bg-slate-900/40 flex flex-col justify-between relative overflow-hidden group hover:border-cyan-500/40 transition-all duration-200 animate-slide-in [animation-delay:100ms]">
+          <div className="absolute -right-4 -bottom-4 w-20 h-20 bg-cyan-500/5 rounded-full blur-xl pointer-events-none group-hover:bg-cyan-500/10 transition-all duration-300" />
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
               {t('dashboard.totalServers')}
-            </div>
-            <div className="mt-1 text-2xl font-black bg-gradient-to-r from-cyan-200 to-cyan-400 bg-clip-text text-transparent">
-              {servers.length}
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center shadow-sm shadow-cyan-500/10 group-hover:scale-110 transition-transform duration-200">
+              <ServerStackIcon />
             </div>
           </div>
-          <div className="stats-icon-badge w-9 h-9 rounded-full bg-cyan-500/5 border border-cyan-500/15 flex items-center justify-center transition-all duration-300">
-            <ServerStackIcon />
+          <div className="flex items-baseline justify-between mt-auto pt-1">
+            <div className="text-2xl font-black bg-gradient-to-r from-cyan-200 to-cyan-400 bg-clip-text text-transparent font-mono tracking-tight">
+              {servers.length}
+            </div>
+            <span className="text-[9px] font-semibold text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded-md border border-cyan-500/20 font-mono">
+              Configured
+            </span>
           </div>
         </div>
 
         {/* Active Servers */}
-        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in [animation-delay:175ms]">
-          <div>
-            <div className="text-[10px] font-bold text-dark-400 uppercase tracking-wider">
+        <div className="glass-card p-3.5 border border-white/[0.07] bg-slate-900/40 flex flex-col justify-between relative overflow-hidden group hover:border-emerald-500/40 transition-all duration-200 animate-slide-in [animation-delay:175ms]">
+          <div className="absolute -right-4 -bottom-4 w-20 h-20 bg-emerald-500/5 rounded-full blur-xl pointer-events-none group-hover:bg-emerald-500/10 transition-all duration-300" />
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
               {t('dashboard.activeServers')}
-            </div>
-            <div className="mt-1 text-2xl font-black bg-gradient-to-r from-emerald-200 to-emerald-400 bg-clip-text text-transparent">
-              {runningCount}
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shadow-sm shadow-emerald-500/10 group-hover:scale-110 transition-transform duration-200">
+              <ActivePulseIcon />
             </div>
           </div>
-          <div className="stats-icon-badge w-9 h-9 rounded-full bg-emerald-500/5 border border-emerald-500/15 flex items-center justify-center transition-all duration-300">
-            <ActivePulseIcon />
+          <div className="flex items-baseline justify-between mt-auto pt-1">
+            <div className="text-2xl font-black bg-gradient-to-r from-emerald-200 to-emerald-400 bg-clip-text text-transparent font-mono tracking-tight flex items-center gap-1.5">
+              {runningCount}
+              {runningCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse inline-block" />}
+            </div>
+            <span className={`text-[9px] font-semibold px-2 py-0.5 rounded-md border font-mono ${
+              runningCount > 0 
+                ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25' 
+                : 'text-slate-400 bg-slate-800/40 border-white/[0.06]'
+            }`}>
+              {runningCount > 0 ? 'Online' : 'Stopped'}
+            </span>
           </div>
         </div>
 
         {/* Global CPU Usage */}
-        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in [animation-delay:250ms]">
-          <div>
-            <div className="text-[10px] font-bold text-dark-400 uppercase tracking-wider">
+        <div className="glass-card p-3.5 border border-white/[0.07] bg-slate-900/40 flex flex-col justify-between relative overflow-hidden group hover:border-cyan-500/40 transition-all duration-200 animate-slide-in [animation-delay:250ms]">
+          <div className="absolute -right-4 -bottom-4 w-20 h-20 bg-cyan-500/5 rounded-full blur-xl pointer-events-none group-hover:bg-cyan-500/10 transition-all duration-300" />
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
               {t('dashboard.cpuUsage')}
-            </div>
-            <div className="mt-1 text-2xl font-black bg-gradient-to-r from-primary-200 to-primary-400 bg-clip-text text-transparent">
-              {systemInfo ? `${systemInfo.cpuUsage.toFixed(0)}%` : '—'}
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center shadow-sm shadow-cyan-500/10 group-hover:scale-110 transition-transform duration-200">
+              <CpuIcon />
             </div>
           </div>
-          <div className="stats-icon-badge w-9 h-9 rounded-full bg-primary-500/5 border border-primary-500/15 flex items-center justify-center transition-all duration-300">
-            <CpuIcon />
+          <div className="flex items-baseline justify-between mt-auto pt-1">
+            <div className="text-2xl font-black bg-gradient-to-r from-cyan-200 to-cyan-400 bg-clip-text text-transparent font-mono tracking-tight">
+              {systemInfo ? `${systemInfo.cpuUsage.toFixed(0)}%` : '—'}
+            </div>
+            <span className="text-[9px] font-semibold text-slate-400 bg-slate-800/40 px-2 py-0.5 rounded-md border border-white/[0.06] font-mono">
+              Host Load
+            </span>
           </div>
         </div>
 
         {/* System RAM Load */}
-        <div className="glass-card stats-card-hover p-4 border border-dark-800 bg-dark-900/10 flex items-center justify-between animate-slide-in [animation-delay:325ms]">
-          <div>
-            <div className="text-[10px] font-bold text-dark-400 uppercase tracking-wider">
+        <div className="glass-card p-3.5 border border-white/[0.07] bg-slate-900/40 flex flex-col justify-between relative overflow-hidden group hover:border-amber-500/40 transition-all duration-200 animate-slide-in [animation-delay:325ms]">
+          <div className="absolute -right-4 -bottom-4 w-20 h-20 bg-amber-500/5 rounded-full blur-xl pointer-events-none group-hover:bg-amber-500/10 transition-all duration-300" />
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">
               {t('dashboard.ramUsage')}
+            </span>
+            <div className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center shadow-sm shadow-amber-500/10 group-hover:scale-110 transition-transform duration-200">
+              <RamIcon />
             </div>
-            <div className="mt-1 text-2xl font-black bg-gradient-to-r from-warning-200 to-warning-400 bg-clip-text text-transparent">
+          </div>
+          <div className="flex items-baseline justify-between mt-auto pt-1">
+            <div className="text-2xl font-black bg-gradient-to-r from-amber-200 to-amber-400 bg-clip-text text-transparent font-mono tracking-tight">
               {systemInfo
                 ? `${(systemInfo.usedMemoryMb / 1024).toFixed(1)} GB`
                 : '—'}
             </div>
-            {systemInfo && (
-              <div className="mt-0.5 text-[9px] text-dark-500 font-semibold font-mono">
-                / {(systemInfo.totalMemoryMb / 1024).toFixed(1)} GB
-              </div>
+            {systemInfo ? (
+              <span className="text-[9px] font-semibold text-slate-400 bg-slate-800/40 px-2 py-0.5 rounded-md border border-white/[0.06] font-mono">
+                / {(systemInfo.totalMemoryMb / 1024).toFixed(1)} GB Total
+              </span>
+            ) : (
+              <span className="text-[9px] font-semibold text-slate-500 bg-slate-800/40 px-2 py-0.5 rounded-md border border-white/[0.06] font-mono">
+                System RAM
+              </span>
             )}
-          </div>
-          <div className="stats-icon-badge w-9 h-9 rounded-full bg-warning-500/5 border border-warning-500/15 flex items-center justify-center transition-all duration-300">
-            <RamIcon />
           </div>
         </div>
       </div>
@@ -866,22 +901,19 @@ export const Dashboard: React.FC = () => {
 
       {/* Server Grid */}
       {servers.length === 0 ? (
-        <div className="glass-card flex flex-col items-center justify-center py-20 bg-dark-900/5">
-          <svg viewBox="0 0 64 64" fill="none" className="w-16 h-16 text-dark-600 mb-4 animate-pulse">
-            <rect x="8" y="12" width="48" height="16" rx="4" stroke="currentColor" strokeWidth="2" />
-            <rect x="8" y="36" width="48" height="16" rx="4" stroke="currentColor" strokeWidth="2" />
-            <circle cx="16" cy="20" r="2" fill="currentColor" />
-            <circle cx="16" cy="44" r="2" fill="currentColor" />
-          </svg>
-          <h3 className="text-sm font-bold text-dark-300 mb-1">
+        <div className="glass-card flex flex-col items-center justify-center py-20 bg-slate-900/30 border border-white/[0.06]">
+          <div className="w-16 h-16 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center mb-4 text-cyan-400 shadow-lg shadow-cyan-500/10">
+            <ServerStackIcon />
+          </div>
+          <h3 className="text-base font-bold text-slate-200 mb-1">
             No Dedicated Servers Configured
           </h3>
-          <p className="text-[11px] text-dark-500 mb-4 max-w-sm text-center">
-            Create or register your first server nodes to start managing deployment pipelines, mods, and backups.
+          <p className="text-xs text-slate-400 mb-5 max-w-sm text-center">
+            Create or register your first server node to start managing deployments, configuration presets, backups, and live RCON commands.
           </p>
           <button
             onClick={() => setCurrentView('create-server')}
-            className="btn-primary text-xs font-semibold px-6 py-2.5 flex items-center gap-2"
+            className="btn-primary text-xs font-bold px-6 py-2.5 rounded-xl flex items-center gap-2"
           >
             <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
               <path fillRule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clipRule="evenodd" />
@@ -902,8 +934,8 @@ export const Dashboard: React.FC = () => {
               <div
                 key={server.id}
                 onClick={() => openServerDetail(server.id)}
-                className={`glass-card server-card-hover p-5 flex flex-col justify-between border relative overflow-hidden cursor-pointer hover:shadow-xl active:scale-[0.99] animate-slide-in ${
-                  isActive ? 'border-primary-500/35 bg-primary-950/5 hover:border-primary-500/60' : 'border-dark-800 bg-dark-900/10 hover:border-dark-700'
+                className={`glass-card server-card-hover p-5 flex flex-col justify-between border relative overflow-hidden cursor-pointer hover:shadow-2xl active:scale-[0.995] animate-slide-in ${
+                  isActive ? 'border-cyan-500/40 bg-slate-900/60 hover:border-cyan-400/70 shadow-cyan-500/5' : 'border-white/[0.07] bg-slate-900/40 hover:border-white/[0.15]'
                 } ${CARD_STAGGER_DELAY_CLASSES[Math.min(index, CARD_STAGGER_DELAY_CLASSES.length - 1)]}`}
               >
                 {/* Active server decorative accent */}
@@ -911,7 +943,7 @@ export const Dashboard: React.FC = () => {
 
                 {/* Mini start/stop overlay */}
                 {(server.status === 'starting' || server.status === 'stopping' || server.status === 'restarting' || server.status === 'updating') && (
-                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-dark-950/90 backdrop-blur-sm animate-fade-in p-4 text-center select-none">
+                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/90 backdrop-blur-md animate-fade-in p-4 text-center select-none">
                     <RunningPal 
                       size={64} 
                       variant={server.status === 'stopping' ? 'sleeping' : 'running'}
@@ -928,20 +960,20 @@ export const Dashboard: React.FC = () => {
                   {/* Top line Info */}
                   <div className="flex items-start justify-between mb-4">
                     <div className="flex flex-col min-w-0 pr-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2.5">
                         <span className={`status-dot ${getStatusColor(server.status)} ${isActive ? 'pulse-status-green' : ''}`} />
-                        <span className="text-xs font-bold text-dark-100 hover:text-primary-400 transition-colors cursor-pointer truncate max-w-[150px]">
+                        <span className="text-sm font-bold text-white hover:text-cyan-400 transition-colors cursor-pointer truncate max-w-[180px]">
                           {server.name}
                         </span>
                       </div>
-                      <p className="text-[10px] text-dark-500 mt-1 truncate max-w-[180px] font-medium" title={server.description || undefined}>
+                      <p className="text-[11px] text-slate-400 mt-1 truncate max-w-[200px]" title={server.description || undefined}>
                         {server.description || 'Palworld dedicated server node'}
                       </p>
                     </div>
 
                     {/* Quick Preset Selector */}
                     {server.isRemote ? (
-                      <span className="flex items-center gap-1 text-[8px] bg-primary-500/10 text-primary-400 border border-primary-500/20 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">
+                      <span className="flex items-center gap-1 text-[9px] bg-cyan-500/10 text-cyan-400 border border-cyan-500/25 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">
                         Remote
                       </span>
                     ) : (
@@ -949,7 +981,7 @@ export const Dashboard: React.FC = () => {
                         value={server.preset}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => handleApplyPreset(server.id, e.target.value)}
-                        className="bg-dark-900/80 border border-dark-700/50 hover:border-dark-600 text-[9px] text-dark-300 font-bold px-2 py-0.5 rounded focus:outline-none focus:border-primary-500/50 cursor-pointer transition-colors"
+                        className="bg-slate-950/70 border border-white/[0.1] hover:border-cyan-500/50 text-[10px] text-slate-200 font-bold px-2.5 py-1 rounded-lg focus:outline-none focus:border-cyan-400 cursor-pointer transition-colors"
                       >
                         <option value="Balanced">Balanced</option>
                         <option value="Casual">Casual</option>
@@ -960,27 +992,27 @@ export const Dashboard: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Info table */}
-                  <div className="grid grid-cols-2 gap-y-3 text-[10px] mb-4 border-b border-dark-800 pb-3">
-                    <div>
-                      <span className="text-dark-500 font-medium uppercase tracking-wider block text-[8px]">{server.isRemote ? 'Remote Host' : 'Ports (Game/Query/RCON)'}</span>
-                      <span className="text-dark-200 font-mono font-semibold truncate block max-w-[140px]" title={server.isRemote ? `${server.host}:${server.ports.gamePort}` : `Game: ${server.ports.gamePort}, Query: ${server.ports.queryPort || 27015}, RCON: ${server.ports.rconPort}`}>
+                  {/* Info table chips */}
+                  <div className="grid grid-cols-2 gap-2 mb-4 pb-3 border-b border-white/[0.06]">
+                    <div className="meta-chip">
+                      <span className="text-slate-400 font-semibold uppercase tracking-wider block text-[8px]">{server.isRemote ? 'Remote Host' : 'Ports (Game/Query/RCON)'}</span>
+                      <span className="text-slate-200 font-mono font-bold text-[10px] truncate block max-w-[130px] mt-0.5" title={server.isRemote ? `${server.host}:${server.ports.gamePort}` : `Game: ${server.ports.gamePort}, Query: ${server.ports.queryPort || 27015}, RCON: ${server.ports.rconPort}`}>
                         {server.isRemote ? server.host : `${server.ports.gamePort}/${server.ports.queryPort || 27015}/${server.ports.rconPort}`}
                       </span>
                     </div>
-                    <div>
-                      <span className="text-dark-500 font-medium uppercase tracking-wider block text-[8px]">Max Players</span>
-                      <span className="text-dark-200 font-semibold">{server.maxPlayers} Slots</span>
+                    <div className="meta-chip">
+                      <span className="text-slate-400 font-semibold uppercase tracking-wider block text-[8px]">Max Players</span>
+                      <span className="text-slate-200 font-bold text-[10px] mt-0.5">{server.maxPlayers} Slots</span>
                     </div>
-                    <div>
-                      <span className="text-dark-500 font-medium uppercase tracking-wider block text-[8px]">Lifecycle State</span>
+                    <div className="meta-chip">
+                      <span className="text-slate-400 font-semibold uppercase tracking-wider block text-[8px]">Lifecycle State</span>
                       <span className={`${
                         installState && installState.isInstalling
-                          ? 'text-primary-400 animate-pulse font-bold'
+                          ? 'text-cyan-400 animate-pulse font-bold'
                           : installStatesMap[server.id] === false && !server.isRemote
-                          ? 'text-red-400 font-mono font-bold'
-                          : 'text-dark-200'
-                      } capitalize font-semibold`}>
+                          ? 'text-rose-400 font-mono font-bold'
+                          : 'text-slate-200'
+                      } capitalize font-bold text-[10px] mt-0.5`}>
                         {server.isRemote
                           ? 'Remote Connection'
                           : installState && installState.isInstalling
@@ -990,9 +1022,9 @@ export const Dashboard: React.FC = () => {
                           : server.status}
                       </span>
                     </div>
-                    <div>
-                      <span className="text-dark-500 font-medium uppercase tracking-wider block text-[8px]">Real Uptime</span>
-                      <span className="text-dark-200 font-mono font-semibold">
+                    <div className="meta-chip">
+                      <span className="text-slate-400 font-semibold uppercase tracking-wider block text-[8px]">Real Uptime</span>
+                      <span className="text-slate-200 font-mono font-bold text-[10px] mt-0.5">
                         {uptimeSecs !== undefined ? formatUptime(uptimeSecs) : '—'}
                       </span>
                     </div>
@@ -1000,48 +1032,48 @@ export const Dashboard: React.FC = () => {
 
                   {/* Resource Monitors */}
                   {isActive && stats && !server.isRemote && (
-                    <div className="space-y-3 mb-4">
+                    <div className="space-y-2.5 mb-4 p-2.5 rounded-xl bg-slate-950/40 border border-white/[0.04]">
                       {/* CPU Bar */}
                       <div>
-                        <div className="flex items-center justify-between text-[9px] text-dark-400 mb-1">
+                        <div className="flex items-center justify-between text-[10px] text-slate-300 mb-1">
                           <span className="font-semibold">CPU Overhead</span>
-                          <span className="font-bold text-primary-400">{(stats.cpuUsage || 0).toFixed(1)}%</span>
+                          <span className="font-bold text-cyan-400 font-mono">{(stats.cpuUsage || 0).toFixed(1)}%</span>
                         </div>
-                        <progress
-                          className="pw-progress pw-progress-solid-primary"
-                          value={Math.min(stats.cpuUsage || 0, 100)}
-                          max={100}
-                          aria-label="CPU overhead"
-                        />
+                        <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className="bg-gradient-to-r from-cyan-500 to-cyan-300 h-full rounded-full transition-all duration-300"
+                            style={{ width: `${Math.min(stats.cpuUsage || 0, 100)}%` }}
+                          />
+                        </div>
                       </div>
 
                       {/* RAM Bar */}
                       <div>
-                        <div className="flex items-center justify-between text-[9px] text-dark-400 mb-1">
+                        <div className="flex items-center justify-between text-[10px] text-slate-300 mb-1">
                           <span className="font-semibold">RAM Allocation</span>
-                          <span className="font-bold text-warning-400">{stats.memoryMb || 0} MB</span>
+                          <span className="font-bold text-amber-400 font-mono">{stats.memoryMb || 0} MB</span>
                         </div>
-                        <progress
-                          className="pw-progress pw-progress-solid-warning"
-                          value={Math.min(((stats.memoryMb || 0) / 10240) * 100, 100)}
-                          max={100}
-                          aria-label="RAM allocation"
-                        />
+                        <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className="bg-gradient-to-r from-amber-500 to-amber-300 h-full rounded-full transition-all duration-300"
+                            style={{ width: `${Math.min(((stats.memoryMb || 0) / 10240) * 100, 100)}%` }}
+                          />
+                        </div>
                       </div>
                     </div>
                   )}
                 </div>
 
                 {/* Grid controls */}
-                <div className="space-y-2 pt-2 border-t border-dark-800 relative z-10">
+                <div className="space-y-2 pt-2 border-t border-white/[0.06] relative z-10">
                   {server.isRemote ? (
-                    <div className="flex gap-1.5 w-full">
+                    <div className="flex gap-2 w-full">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           openServerDetail(server.id);
                         }}
-                        className="btn-primary flex-1 py-1.5 text-[10px] font-bold uppercase tracking-wider bg-gradient-to-r from-primary-600 to-cyan-500 hover:from-primary-500 hover:to-cyan-400 border-none"
+                        className="btn-primary flex-1 py-2 text-[10px] font-bold uppercase tracking-wider rounded-xl"
                       >
                         Manage Connection
                       </button>
@@ -1050,10 +1082,10 @@ export const Dashboard: React.FC = () => {
                           e.stopPropagation();
                           handleDeleteServer(server);
                         }}
-                        className="px-2.5 py-1.5 rounded-lg border border-error-500/30 hover:border-error-500/50 hover:bg-error-500/10 text-error-400 hover:text-error-300 transition-all duration-200 active:scale-95"
+                        className="px-3 py-2 rounded-xl border border-rose-500/30 hover:border-rose-500/60 hover:bg-rose-500/10 text-rose-400 hover:text-rose-300 transition-all duration-200 active:scale-95 flex items-center justify-center"
                         title="Remove Remote Connection"
                       >
-                        <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5">
+                        <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
                           <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1-1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
                         </svg>
                       </button>
@@ -1061,16 +1093,16 @@ export const Dashboard: React.FC = () => {
                   ) : installState && installState.isInstalling ? (
                     <div className="space-y-1.5 py-1 px-1" onClick={(e) => e.stopPropagation()}>
                       <div className="flex justify-between items-center text-[10px]">
-                        <span className="text-primary-400 font-bold capitalize animate-pulse">{installState.status}</span>
-                        <span className="text-dark-300 font-mono font-bold">{installState.progress?.toFixed(1)}%</span>
+                        <span className="text-cyan-400 font-bold capitalize animate-pulse">{installState.status}</span>
+                        <span className="text-slate-200 font-mono font-bold">{installState.progress?.toFixed(1)}%</span>
                       </div>
-                      <progress
-                        className="pw-progress pw-progress-bordered pw-progress-950"
-                        value={installState.progress || 0}
-                        max={100}
-                        aria-label="Installation progress"
-                      />
-                      <div className="flex justify-between items-center text-[8px] text-dark-500 font-mono">
+                      <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+                        <div
+                          className="bg-cyan-400 h-full rounded-full transition-all duration-300"
+                          style={{ width: `${installState.progress || 0}%` }}
+                        />
+                      </div>
+                      <div className="flex justify-between items-center text-[8px] text-slate-400 font-mono">
                         {installState.speed > 0 ? (
                           <span>{formatBytes(installState.speed)}/s</span>
                         ) : (
@@ -1091,7 +1123,7 @@ export const Dashboard: React.FC = () => {
                               e.stopPropagation();
                               handleInstallServer(server.id, server.installPath, server.branch);
                             }}
-                            className="btn-primary w-full py-1.5 text-[10px] font-bold uppercase tracking-wider bg-gradient-to-r from-primary-600 to-cyan-500 hover:from-primary-500 hover:to-cyan-400 border-none"
+                            className="btn-primary w-full py-2 text-[10px] font-bold uppercase tracking-wider rounded-xl"
                           >
                             Install Server (SteamCMD)
                           </button>
@@ -1102,17 +1134,20 @@ export const Dashboard: React.FC = () => {
                                 e.stopPropagation();
                                 handleStopServer(server.id);
                               }}
-                              className="btn-danger flex-1 py-1.5 text-[10px] font-bold uppercase tracking-wider hover:shadow-error-500/10"
+                              className="btn-danger flex-1 py-2 text-[10px] font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-1.5"
                             >
-                              {t('dashboard.stop')}
+                              <StopIcon /> {t('dashboard.stop')}
                             </button>
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleRestartServer(server.id);
                               }}
-                              className="btn-ghost flex-1 py-1.5 text-[10px] font-bold uppercase tracking-wider border border-dark-700/50 hover:bg-dark-800"
+                              className="btn-secondary flex-1 py-2 text-[10px] font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-1.5"
                             >
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="w-3.5 h-3.5">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+                              </svg>
                               {t('dashboard.restart')}
                             </button>
                           </>
@@ -1122,9 +1157,10 @@ export const Dashboard: React.FC = () => {
                               e.stopPropagation();
                               handleStartServer(server.id);
                             }}
-                            className="btn-success w-full py-1.5 text-[10px] font-bold uppercase tracking-wider hover:shadow-success-500/10"
+                            className="btn-success w-full py-2.5 text-xs font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/15"
                             disabled={server.status === 'starting'}
                           >
+                            <PlayIcon />
                             {server.status === 'starting' ? 'Starting...' : t('dashboard.start')}
                           </button>
                         )}
@@ -1132,13 +1168,13 @@ export const Dashboard: React.FC = () => {
 
                       {/* Secondary Quick Action Console Buttons */}
                       {isActive && (
-                        <div className="grid grid-cols-3 gap-1">
+                        <div className="grid grid-cols-3 gap-1.5">
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
                               openConsole(server.id);
                             }}
-                            className="btn-ghost py-1 text-[9px] font-semibold border border-dark-800 hover:bg-dark-850"
+                            className="btn-secondary py-1.5 text-[10px] font-semibold text-center rounded-lg"
                             title="Broadcast & RCON commands"
                           >
                             {t('dashboard.console')}
@@ -1148,7 +1184,7 @@ export const Dashboard: React.FC = () => {
                               e.stopPropagation();
                               openPlayersList(server.id);
                             }}
-                            className="btn-ghost py-1 text-[9px] font-semibold border border-dark-800 hover:bg-dark-850"
+                            className="btn-secondary py-1.5 text-[10px] font-semibold text-center rounded-lg"
                             title="View online player inventory"
                           >
                             {t('nav.players')}
@@ -1158,7 +1194,7 @@ export const Dashboard: React.FC = () => {
                               e.stopPropagation();
                               handleCreateQuickBackup(server.id);
                             }}
-                            className="btn-ghost py-1 text-[9px] font-semibold border border-dark-800 hover:bg-dark-850"
+                            className="btn-secondary py-1.5 text-[10px] font-semibold text-center rounded-lg"
                             title="Take manual backup snapshot"
                           >
                             {t('nav.backups')}
@@ -1174,7 +1210,7 @@ export const Dashboard: React.FC = () => {
                               e.stopPropagation();
                               openServerDetail(server.id);
                             }}
-                            className="btn-ghost py-1 text-[9px] font-semibold border border-dark-800 text-center block"
+                            className="btn-secondary py-1.5 text-[10px] font-semibold text-center rounded-lg"
                           >
                             {t('dashboard.manage')}
                           </button>
@@ -1183,7 +1219,7 @@ export const Dashboard: React.FC = () => {
                               e.stopPropagation();
                               handleSingleFirewallRules(server.id);
                             }}
-                            className="btn-ghost py-1 text-[9px] font-semibold border border-dark-800 text-center block"
+                            className="btn-secondary py-1.5 text-[10px] font-semibold text-center rounded-lg"
                           >
                             {t('nav.firewall')}
                           </button>
@@ -1192,7 +1228,7 @@ export const Dashboard: React.FC = () => {
                               e.stopPropagation();
                               handleExportServerMigration(server);
                             }}
-                            className="btn-ghost py-1 text-[9px] font-semibold border border-primary-500/30 hover:border-primary-500/50 hover:bg-primary-500/10 text-primary-400 hover:text-primary-300 text-center block transition-all duration-200 active:scale-95"
+                            className="btn-secondary py-1.5 text-[10px] font-semibold text-cyan-400 hover:text-cyan-300 text-center rounded-lg"
                             title="Export entire server save and config data for migration"
                           >
                             Export
@@ -1202,7 +1238,7 @@ export const Dashboard: React.FC = () => {
                               e.stopPropagation();
                               handleDeleteServer(server);
                             }}
-                            className="btn-ghost py-1 text-[9px] font-semibold border border-error-500/30 hover:border-error-500/50 hover:bg-error-500/10 text-error-400 hover:text-error-300 text-center block transition-all duration-200 active:scale-95"
+                            className="btn-secondary py-1.5 text-[10px] font-semibold text-rose-400 hover:text-rose-300 text-center rounded-lg"
                           >
                             Delete
                           </button>
@@ -1211,7 +1247,7 @@ export const Dashboard: React.FC = () => {
                               e.stopPropagation();
                               handleCloneServerPrompt(server);
                             }}
-                            className="btn-ghost py-1 text-[9px] font-semibold border border-cyan-500/30 hover:border-cyan-500/50 hover:bg-cyan-500/10 text-cyan-400 hover:text-cyan-300 text-center block transition-all duration-200 active:scale-95 col-span-2"
+                            className="btn-secondary py-1.5 text-[10px] font-semibold text-cyan-400 hover:text-cyan-300 text-center rounded-lg col-span-2"
                             title="Clone this server instance config, ports and saves"
                           >
                             Clone Instance

@@ -163,17 +163,17 @@ impl RconService {
         Ok(())
     }
 
-    /// Send an RCON command
+    /// Send an RCON command with automatic transparent reconnect & retry on stale/aborted connections
     pub async fn send_command(&self, server_id: i64, command: &str) -> Result<String, String> {
-        let session = {
+        let (session_arc, address, port, password) = {
             let sessions = self.sessions.lock().await;
-            sessions
-                .get(&server_id)
-                .cloned()
-                .ok_or_else(|| "Not connected to RCON. Please connect first.".to_string())?
+            if let Some(session) = sessions.get(&server_id).cloned() {
+                let s = session.lock().await;
+                (Some(session.clone()), s.address.clone(), s.port, s.password.clone())
+            } else {
+                (None, String::new(), 0, String::new())
+            }
         };
-
-        let mut session = session.lock().await;
 
         // Palworld RCON Broadcast command doesn't support standard spaces as they truncate the message.
         // We replace standard spaces in the message with a single-byte non-breaking space (0xA0) in RCON.
@@ -187,30 +187,72 @@ impl RconService {
 
         log::info!("[RCON] Server {} executing: {}", server_id, final_command);
 
+        if let Some(session_arc) = session_arc {
+            let mut session = session_arc.lock().await;
+            session.request_id += 1;
+            let request_id = session.request_id;
+
+            let write_res = Self::write_packet(&mut session.stream, request_id, SERVERDATA_EXECCOMMAND, &final_command, replace_spaces_with_nbsp_byte).await;
+            if write_res.is_ok() {
+                let read_res = tokio::time::timeout(std::time::Duration::from_secs(15), Self::read_packet(&mut session.stream)).await;
+                match read_res {
+                    Ok(Ok(packet)) => {
+                        return Ok(packet.body);
+                    }
+                    Ok(Err(e)) => {
+                        log::warn!("[RCON] Command read failed on existing session for server {} ({}). Reconnecting and retrying...", server_id, e);
+                    }
+                    Err(_) => {
+                        log::warn!("[RCON] Command read timed out on existing session for server {}. Reconnecting and retrying...", server_id);
+                    }
+                }
+            } else if let Err(e) = write_res {
+                log::warn!("[RCON] Command write failed on existing session for server {} ({}). Reconnecting and retrying...", server_id, e);
+            }
+            drop(session);
+        }
+
+        // Connection dropped, timed out, or unestablished. Reconnect and retry once.
+        log::info!("[RCON] Reconnecting RCON session for server {}...", server_id);
+        {
+            let mut sessions = self.sessions.lock().await;
+            sessions.remove(&server_id);
+        }
+
+        if address.is_empty() || port == 0 {
+            return Err("Not connected to RCON. Please connect first.".to_string());
+        }
+
+        self.connect(server_id, &address, port, &password).await?;
+
+        // Retry sending on the freshly connected session
+        let fresh_session_arc = {
+            let sessions = self.sessions.lock().await;
+            sessions
+                .get(&server_id)
+                .cloned()
+                .ok_or_else(|| "Failed to obtain fresh RCON session after reconnect".to_string())?
+        };
+
+        let mut session = fresh_session_arc.lock().await;
         session.request_id += 1;
         let request_id = session.request_id;
 
-        match Self::write_packet(&mut session.stream, request_id, SERVERDATA_EXECCOMMAND, &final_command, replace_spaces_with_nbsp_byte).await {
-            Ok(_) => {}
-            Err(e) => {
-                log::error!("[RCON] Failed to send command for server {}: {}", server_id, e);
-                drop(session);
-                let mut sessions = self.sessions.lock().await;
-                sessions.remove(&server_id);
-                return Err(format!("RCON command failed: {}. Connection lost, please reconnect.", e));
-            }
-        }
+        Self::write_packet(&mut session.stream, request_id, SERVERDATA_EXECCOMMAND, &final_command, replace_spaces_with_nbsp_byte).await
+            .map_err(|e| {
+                log::error!("[RCON] Retry write failed for server {}: {}", server_id, e);
+                format!("RCON command failed: {}. Connection lost, please reconnect.", e)
+            })?;
 
-        match Self::read_packet(&mut session.stream).await {
-            Ok(packet) => Ok(packet.body),
-            Err(e) => {
-                log::error!("[RCON] Command read failed for server {}: {}", server_id, e);
-                drop(session);
-                let mut sessions = self.sessions.lock().await;
-                sessions.remove(&server_id);
-                Err(format!("RCON command failed: {}. Connection lost, please reconnect.", e))
-            }
-        }
+        let packet = tokio::time::timeout(std::time::Duration::from_secs(15), Self::read_packet(&mut session.stream))
+            .await
+            .map_err(|_| "RCON command timed out waiting for server response".to_string())?
+            .map_err(|e| {
+                log::error!("[RCON] Retry read failed for server {}: {}", server_id, e);
+                format!("RCON command failed: {}. Connection lost, please reconnect.", e)
+            })?;
+
+        Ok(packet.body)
     }
 
     /// Check if connected to a server
@@ -253,10 +295,13 @@ impl RconService {
         stream: &mut TcpStream,
         _auth_request_id: i32,
     ) -> Result<bool, String> {
+        let mut got_auth_response = false;
+        let mut auth_success = false;
+
         // Read up to 2 packets. The server may send:
         //   1. An empty SERVERDATA_RESPONSE_VALUE (id matches or is -1)
         //   2. The SERVERDATA_AUTH_RESPONSE (type 2)
-        // Some implementations only send one packet.
+        // Some implementations send AUTH_RESPONSE first, followed by RESPONSE_VALUE.
         for _ in 0..2 {
             let packet = Self::read_packet(stream).await?;
 
@@ -272,21 +317,31 @@ impl RconService {
                 if packet.id == -1 {
                     return Ok(false); // Auth failed
                 }
-                return Ok(true); // Auth succeeded
-            }
-
-            // If we got a RESPONSE_VALUE with id == -1, auth failed
-            if packet.id == -1 {
+                got_auth_response = true;
+                auth_success = true;
+            } else if packet.id == -1 {
                 return Ok(false);
             }
 
-            // Otherwise it's the empty RESPONSE_VALUE packet, continue to read
-            // the actual AUTH_RESPONSE
+            // If we got the AUTH_RESPONSE, drain any trailing RESPONSE_VALUE packet
+            // sent by Palworld / Source RCON servers so the stream buffer is 100% clean.
+            if got_auth_response {
+                if let Ok(Ok(extra_packet)) = tokio::time::timeout(
+                    std::time::Duration::from_millis(60),
+                    Self::read_packet(stream),
+                ).await {
+                    log::debug!(
+                        "[RCON] Drained trailing auth packet: id={}, type={}, body_len={}",
+                        extra_packet.id,
+                        extra_packet.packet_type,
+                        extra_packet.body.len()
+                    );
+                }
+                return Ok(auth_success);
+            }
         }
 
-        // If we got here without an AUTH_RESPONSE, assume success
-        // (some quirky implementations)
-        Ok(true)
+        Ok(auth_success)
     }
 
     /// Write a single RCON packet to the stream

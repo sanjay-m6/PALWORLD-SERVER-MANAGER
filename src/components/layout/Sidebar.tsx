@@ -237,28 +237,28 @@ export const Sidebar: React.FC = () => {
   return (
     <>
       <aside
-        className={`flex flex-col h-full border-r border-dark-800/80 bg-dark-950/40 backdrop-blur-md transition-all duration-300 ${
-          sidebarCollapsed ? 'w-14' : 'w-56'
+        className={`flex flex-col h-full border-r border-white/[0.06] bg-slate-950/60 backdrop-blur-2xl transition-all duration-300 ${
+          sidebarCollapsed ? 'w-16' : 'w-60'
         }`}
       >
         {/* Branding Header */}
-        <div className={`flex items-center border-b border-dark-800/40 select-none transition-all duration-300 overflow-hidden ${
-          sidebarCollapsed ? 'justify-center p-3 h-14' : 'px-4 py-3 h-14 gap-3'
+        <div className={`flex items-center border-b border-white/[0.06] select-none transition-all duration-300 overflow-hidden ${
+          sidebarCollapsed ? 'justify-center p-3 h-16' : 'px-4 py-3 h-16 gap-3'
         }`}>
           <LamballLogo collapsed={sidebarCollapsed} />
           {!sidebarCollapsed && (
             <div className="flex flex-col min-w-0">
-              <span className="text-[11px] font-black uppercase tracking-widest bg-gradient-to-r from-cyan-400 to-primary-400 bg-clip-text text-transparent">
+              <span className="text-xs font-black uppercase tracking-widest bg-gradient-to-r from-cyan-400 via-sky-300 to-primary-400 bg-clip-text text-transparent">
                 Palworld
               </span>
-              <span className="text-[8px] text-dark-500 font-bold uppercase tracking-wider">
+              <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider">
                 Server Manager
               </span>
             </div>
           )}
         </div>
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-1">
+        <nav className="flex-1 overflow-y-auto py-3 px-2.5 space-y-1.5">
           {/* Dashboard */}
           <button
             id="nav-dashboard"
@@ -266,12 +266,12 @@ export const Sidebar: React.FC = () => {
               setCurrentView('dashboard');
               setSelectedServerId(null);
             }}
-            className={`group relative flex items-center w-full rounded-lg text-sm font-semibold transition-all duration-200 overflow-hidden ${
-              sidebarCollapsed ? 'justify-center p-2.5 has-tooltip' : 'px-3.5 py-2.5 gap-3'
+            className={`group relative flex items-center w-full rounded-xl text-xs font-bold transition-all duration-200 overflow-hidden ${
+              sidebarCollapsed ? 'justify-center p-3 has-tooltip' : 'px-3.5 py-2.5 gap-3'
             } ${
               currentView === 'dashboard'
-                ? 'text-primary-400 bg-primary-500/5 border border-primary-500/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_0_10px_-2px_rgba(59,130,246,0.15)] nav-item-active'
-                : 'text-dark-400 hover:text-dark-100 hover:bg-dark-800/40 border border-transparent nav-item-hover'
+                ? 'text-cyan-400 bg-cyan-500/10 border border-cyan-500/25 shadow-sm shadow-cyan-500/10 nav-item-active'
+                : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/40 border border-transparent nav-item-hover'
             }`}
           >
             <span className="nav-indicator-line" />
@@ -286,12 +286,12 @@ export const Sidebar: React.FC = () => {
           <button
             id="nav-create-server"
             onClick={() => setCurrentView('create-server')}
-            className={`group relative flex items-center w-full rounded-lg text-sm font-semibold transition-all duration-200 overflow-hidden ${
-              sidebarCollapsed ? 'justify-center p-2.5 has-tooltip' : 'px-3.5 py-2.5 gap-3'
+            className={`group relative flex items-center w-full rounded-xl text-xs font-bold transition-all duration-200 overflow-hidden ${
+              sidebarCollapsed ? 'justify-center p-3 has-tooltip' : 'px-3.5 py-2.5 gap-3'
             } ${
               currentView === 'create-server'
-                ? 'text-primary-400 bg-primary-500/5 border border-primary-500/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_0_10px_-2px_rgba(59,130,246,0.15)] nav-item-active'
-                : 'text-dark-400 hover:text-dark-100 hover:bg-dark-800/40 border border-transparent nav-item-hover'
+                ? 'text-cyan-400 bg-cyan-500/10 border border-cyan-500/25 shadow-sm shadow-cyan-500/10 nav-item-active'
+                : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/40 border border-transparent nav-item-hover'
             }`}
           >
             <span className="nav-indicator-line" />
@@ -309,12 +309,12 @@ export const Sidebar: React.FC = () => {
               setCurrentView('settings');
               setSelectedServerId(null);
             }}
-            className={`group relative flex items-center w-full rounded-lg text-sm font-semibold transition-all duration-200 overflow-hidden ${
-              sidebarCollapsed ? 'justify-center p-2.5 has-tooltip' : 'px-3.5 py-2.5 gap-3'
+            className={`group relative flex items-center w-full rounded-xl text-xs font-bold transition-all duration-200 overflow-hidden ${
+              sidebarCollapsed ? 'justify-center p-3 has-tooltip' : 'px-3.5 py-2.5 gap-3'
             } ${
               currentView === 'settings'
-                ? 'text-primary-400 bg-primary-500/5 border border-primary-500/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_0_10px_-2px_rgba(59,130,246,0.15)] nav-item-active'
-                : 'text-dark-400 hover:text-dark-100 hover:bg-dark-800/40 border border-transparent nav-item-hover'
+                ? 'text-cyan-400 bg-cyan-500/10 border border-cyan-500/25 shadow-sm shadow-cyan-500/10 nav-item-active'
+                : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/40 border border-transparent nav-item-hover'
             }`}
           >
             <span className="nav-indicator-line" />
@@ -327,13 +327,13 @@ export const Sidebar: React.FC = () => {
 
           {/* Server List */}
           {servers.length > 0 && (
-            <div className="pt-3 mt-3 border-t border-dark-800/40">
+            <div className="pt-3 mt-3 border-t border-white/[0.06]">
               {!sidebarCollapsed ? (
-                <span className="px-3.5 text-[9px] font-bold text-dark-500 uppercase tracking-widest block mb-2">
+                <span className="px-3.5 text-[9px] font-extrabold text-slate-500 uppercase tracking-widest block mb-2">
                   Servers
                 </span>
               ) : (
-                <div className="border-b border-dark-800/40 mb-2 pb-2" />
+                <div className="border-b border-white/[0.06] mb-2 pb-2" />
               )}
               <div className="space-y-1">
                 {servers.map((server) => (
@@ -342,33 +342,33 @@ export const Sidebar: React.FC = () => {
                       id={`nav-server-${server.id}`}
                       onClick={() => handleServerClick(server.id)}
                       onContextMenu={(e) => handleContextMenu(e, server)}
-                      className={`group relative flex items-center w-full rounded-lg text-sm transition-all duration-200 overflow-hidden ${
-                        sidebarCollapsed ? 'justify-center p-2.5 has-tooltip' : 'px-3.5 py-2.5 gap-3'
+                      className={`group relative flex items-center w-full rounded-xl text-xs font-semibold transition-all duration-200 overflow-hidden ${
+                        sidebarCollapsed ? 'justify-center p-3 has-tooltip' : 'px-3.5 py-2.5 gap-3'
                       } ${
                         selectedServerId === server.id
-                          ? 'text-primary-400 bg-primary-500/5 border border-primary-500/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_0_10px_-2px_rgba(59,130,246,0.15)] nav-item-active'
-                          : 'text-dark-400 hover:text-dark-100 hover:bg-dark-800/40 border border-transparent nav-item-hover'
+                          ? 'text-cyan-400 bg-cyan-500/10 border border-cyan-500/25 shadow-sm shadow-cyan-500/10 nav-item-active'
+                          : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/40 border border-transparent nav-item-hover'
                       }`}
                     >
                       <span className="nav-indicator-line" />
                       <div className="relative transition-transform duration-200 group-hover:scale-110 group-active:scale-95 shrink-0">
                         <ServerIcon />
                         <span
-                          className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full border border-dark-950 ${getStatusColor(server.status)} ${
+                          className={`absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full border border-slate-950 ${getStatusColor(server.status)} ${
                             server.status === 'running' || server.status === 'online' ? 'pulse-status-green' : ''
                           }`}
                         />
                       </div>
                       {!sidebarCollapsed && (
                         <>
-                          <span className="truncate font-semibold">{server.name}</span>
+                          <span className="truncate font-bold">{server.name}</span>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
                               e.preventDefault();
                               setContextMenu({ server });
                             }}
-                            className="opacity-0 group-hover:opacity-100 ml-auto p-1 rounded hover:bg-dark-800 text-dark-400 hover:text-dark-200 transition-all duration-150 shrink-0"
+                            className="opacity-0 group-hover:opacity-100 ml-auto p-1 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-all duration-150 shrink-0"
                             title="Server Options"
                           >
                             <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5">
@@ -380,13 +380,13 @@ export const Sidebar: React.FC = () => {
                       {sidebarCollapsed && <span className="sidebar-tooltip">{server.name}</span>}
                     </button>
 
-                    {/* Options Dropdown Menu — CSS-anchored to this row (position: relative above), no inline style */}
+                    {/* Options Dropdown Menu */}
                     {contextMenu && contextMenu.server.id === server.id && (
                       <div
-                        className="absolute top-full left-0 mt-1 z-[1000] w-48 rounded-lg border border-dark-800/40 bg-dark-950/85 backdrop-blur-md p-1.5 shadow-xl animate-scale-in"
+                        className="absolute top-full left-0 mt-1 z-[1000] w-48 rounded-xl border border-white/[0.1] bg-slate-950/90 backdrop-blur-xl p-1.5 shadow-2xl animate-scale-in"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="px-2.5 py-1 text-[9px] font-bold text-dark-500 uppercase tracking-widest border-b border-dark-800/40 mb-1.5 truncate">
+                        <div className="px-2.5 py-1 text-[9px] font-bold text-slate-400 uppercase tracking-widest border-b border-white/[0.06] mb-1.5 truncate">
                           {server.name}
                         </div>
 
@@ -396,9 +396,9 @@ export const Sidebar: React.FC = () => {
                               handleStopServer(server.id);
                               setContextMenu(null);
                             }}
-                            className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-error-400 hover:text-error-300 hover:bg-error-500/10 rounded transition-all duration-150 active:scale-95 disabled:opacity-50"
+                            className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-all duration-150 active:scale-95 disabled:opacity-50"
                           >
-                            <span className="w-1.5 h-1.5 rounded-full bg-error-500 animate-pulse" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
                             Stop Server
                           </button>
                         ) : (
@@ -408,9 +408,9 @@ export const Sidebar: React.FC = () => {
                               setContextMenu(null);
                             }}
                             disabled={server.status === 'starting' || server.status === 'stopping' || server.status === 'updating' || server.status === 'restarting'}
-                            className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-success-400 hover:text-success-300 hover:bg-success-500/10 rounded transition-all duration-150 active:scale-95 disabled:opacity-50"
+                            className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 rounded-lg transition-all duration-150 active:scale-95 disabled:opacity-50"
                           >
-                            <span className="w-1.5 h-1.5 rounded-full bg-success-500" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                             Start Server
                           </button>
                         )}
@@ -420,9 +420,9 @@ export const Sidebar: React.FC = () => {
                             handleCloneServerPrompt(server);
                             setContextMenu(null);
                           }}
-                          className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-primary-400 hover:text-primary-300 hover:bg-primary-500/10 rounded transition-all duration-150 active:scale-95"
+                          className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-cyan-400 hover:text-cyan-300 hover:bg-cyan-500/10 rounded-lg transition-all duration-150 active:scale-95"
                         >
-                          <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 text-primary-400">
+                          <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 text-cyan-400">
                             <path d="M7 9a2 2 0 012-2h6a2 2 0 012 2v6a2 2 0 01-2 2H9a2 2 0 01-2-2V9z" />
                             <path d="M5 3a2 2 0 00-2 2v6a2 2 0 002 2V5h8a2 2 0 00-2-2H5z" />
                           </svg>
@@ -435,10 +435,10 @@ export const Sidebar: React.FC = () => {
                             setIsDeleteModalOpen(true);
                             setContextMenu(null);
                           }}
-                          className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-error-400 hover:text-error-300 hover:bg-error-500/10 rounded transition-all duration-150 active:scale-95"
+                          className="flex items-center w-full gap-2 px-2.5 py-2 text-xs font-bold text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-all duration-150 active:scale-95"
                         >
-                          <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 text-error-400">
-                            <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
+                          <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 text-rose-400">
+                            <path fillRule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1-1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
                           </svg>
                           {server.isRemote ? 'Remove Connection' : 'Delete Server'}
                         </button>
@@ -452,20 +452,20 @@ export const Sidebar: React.FC = () => {
         </nav>
 
         {/* Footer Info */}
-        <div className="border-t border-dark-800/40 flex flex-col bg-dark-950/20">
+        <div className="border-t border-white/[0.06] flex flex-col bg-slate-950/40">
           {!sidebarCollapsed ? (
-            <div className="px-4 py-3 text-[10px] text-dark-500 select-none space-y-2">
-              <div className="font-bold text-dark-400 tracking-wide flex items-center justify-between">
+            <div className="px-4 py-3 text-[10px] text-slate-400 select-none space-y-2.5">
+              <div className="font-bold text-slate-300 tracking-wide flex items-center justify-between">
                 <span>Palworld Server Manager</span>
-                <div className="flex items-center gap-1 font-mono">
-                  <span>v{appVersion || '...'}</span>
-                  <span className="w-1 h-1 rounded-full bg-emerald-500 animate-pulse"></span>
+                <div className="flex items-center gap-1.5 font-mono">
+                  <span>v{appVersion || '1.11.0'}</span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                 </div>
               </div>
-              <div className="flex items-center justify-between gap-1.5 pt-0.5">
+              <div className="flex items-center justify-between gap-2 pt-0.5">
                 <button
                   onClick={() => tauriCommands.openUrl('https://discord.gg/gSNpPXhecV')}
-                  className="flex-1 flex items-center justify-center gap-1 py-1 rounded bg-[#5865F2]/10 hover:bg-[#5865F2]/20 border border-[#5865F2]/20 text-[#5865F2] hover:text-[#7289da] text-[8px] font-black uppercase tracking-wider transition-all duration-200 shadow-md shadow-[#5865F2]/5 hover:scale-[1.02] active:scale-95"
+                  className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-[#5865F2]/10 hover:bg-[#5865F2]/20 border border-[#5865F2]/25 text-[#7289da] hover:text-white text-[9px] font-black uppercase tracking-wider transition-all duration-200 shadow-md hover:scale-[1.02] active:scale-95"
                   title="Join our Discord"
                 >
                   <DiscordIcon />
@@ -473,7 +473,7 @@ export const Sidebar: React.FC = () => {
                 </button>
                 <button
                   onClick={() => window.dispatchEvent(new CustomEvent('test-donation-alert'))}
-                  className="flex-1 flex items-center justify-center gap-1 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-rose-400 hover:text-rose-300 text-[8px] font-black uppercase tracking-wider transition-all duration-200 shadow-md shadow-rose-500/5 hover:scale-[1.02] active:scale-95"
+                  className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-400 hover:text-rose-300 text-[9px] font-black uppercase tracking-wider transition-all duration-200 shadow-md hover:scale-[1.02] active:scale-95"
                   title="Support / Donate to development"
                 >
                   <span className="text-rose-400">❤️</span>
@@ -482,10 +482,10 @@ export const Sidebar: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="flex flex-col items-center py-2.5 gap-2">
+            <div className="flex flex-col items-center py-3 gap-2.5">
               <button
                 onClick={() => tauriCommands.openUrl('https://discord.gg/gSNpPXhecV')}
-                className="flex items-center justify-center p-1.5 rounded-lg text-[#5865F2] hover:bg-[#5865F2]/10 transition-all hover:scale-110 active:scale-95 has-tooltip relative"
+                className="flex items-center justify-center p-2 rounded-xl text-[#5865F2] hover:bg-[#5865F2]/10 transition-all hover:scale-110 active:scale-95 has-tooltip relative"
                 title="Join our Discord"
               >
                 <DiscordIcon />
@@ -493,25 +493,25 @@ export const Sidebar: React.FC = () => {
               </button>
               <button
                 onClick={() => window.dispatchEvent(new CustomEvent('test-donation-alert'))}
-                className="flex items-center justify-center p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-all hover:scale-110 active:scale-95 has-tooltip relative"
+                className="flex items-center justify-center p-2 rounded-xl text-rose-400 hover:bg-rose-500/10 transition-all hover:scale-110 active:scale-95 has-tooltip relative"
                 title="Support / Donate"
               >
                 <span className="text-xs">❤️</span>
                 <span className="sidebar-tooltip">Donate</span>
               </button>
-              <div className="text-[9px] text-dark-600 font-bold font-mono select-none" title={`v${appVersion || '...'}`}>
-                v{appVersion || '...'}
+              <div className="text-[9px] text-slate-500 font-bold font-mono select-none" title={`v${appVersion || '1.11.0'}`}>
+                v{appVersion || '1.11.0'}
               </div>
             </div>
           )}
         </div>
 
         {/* Collapse Toggle */}
-        <div className="p-2 border-t border-dark-800/40 bg-dark-950/30">
+        <div className="p-2 border-t border-white/[0.06] bg-slate-950/50">
           <button
             id="sidebar-toggle"
             onClick={toggleSidebar}
-            className="flex items-center justify-center w-full py-2 rounded-lg text-dark-500 hover:text-dark-300 hover:bg-dark-800/40 transition-all hover:scale-105 active:scale-95"
+            className="flex items-center justify-center w-full py-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800/50 transition-all hover:scale-105 active:scale-95"
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             <svg

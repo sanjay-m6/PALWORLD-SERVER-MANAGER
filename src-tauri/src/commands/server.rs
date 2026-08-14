@@ -6,15 +6,10 @@ use crate::services::config_generator::ConfigGenerator;
 use tauri::{State, Manager};
 use crate::services::process_manager::StopReason;
 
-/// A server whose current status is one `ServerLifecycleService` or `UpdateManager` is
-/// actively driving ("stopping", "restarting", or "updating") must never be touched by
-/// self-heal/adopt reconciliation. `ServerLifecycleService` can untrack a process a few
-/// seconds before the real OS process actually exits (e.g. during a graceful RCON/REST
-/// save-and-shutdown), and self-heal re-adopting it during that window spawns a fresh
-/// crash monitor with no memory that the stop was intentional -- which then reports the
-/// process's real, expected exit moments later as a crash and can trigger auto-restart.
+/// A server whose current status is actively being driven ("stopping", "restarting", "updating", "starting")
+/// or intentionally "stopped" must never be touched by self-heal/adopt reconciliation.
 fn self_heal_should_skip(status: &str) -> bool {
-    status == "stopping" || status == "restarting" || status == "updating"
+    status == "stopping" || status == "restarting" || status == "updating" || status == "starting" || status == "stopped"
 }
 
 #[tauri::command]
@@ -90,8 +85,8 @@ pub async fn get_servers(state: State<'_, AppState>) -> Result<Vec<Server>, Stri
                                 .and_then(|ls| chrono::DateTime::parse_from_rfc3339(ls).ok())
                                 .map(|dt| chrono::Utc::now().signed_duration_since(dt.with_timezone(&chrono::Utc)).num_seconds())
                                 .unwrap_or(999);
-                            if elapsed_sec > 20 {
-                                log::info!("[PROCESS] Self-healing: Server {} stuck in starting/restarting for >20s. Correcting to 'stopped'.", server.id);
+                            if elapsed_sec > 60 {
+                                log::info!("[PROCESS] Self-healing: Server {} stuck in starting/restarting for >60s. Correcting to 'stopped'.", server.id);
                                 if let Ok(db) = state.db.lock() {
                                     let _ = db.update_server_status(server.id, "stopped");
                                 }
@@ -458,7 +453,7 @@ pub async fn get_server_status(
                 if let Some(ref ls_str) = last_started {
                     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ls_str) {
                         let elapsed = chrono::Utc::now().signed_duration_since(dt.with_timezone(&chrono::Utc));
-                        if elapsed.num_seconds() > 20 {
+                        if elapsed.num_seconds() > 60 {
                             should_stop = true;
                         }
                     } else {
@@ -975,6 +970,8 @@ mod self_heal_tests {
         assert!(self_heal_should_skip("stopping"));
         assert!(self_heal_should_skip("restarting"));
         assert!(self_heal_should_skip("updating"));
+        assert!(self_heal_should_skip("starting"));
+        assert!(self_heal_should_skip("stopped"));
     }
 
     #[test]
@@ -985,13 +982,14 @@ mod self_heal_tests {
         assert!(self_heal_should_skip(&crate::models::ServerStatus::Stopping.to_string()));
         assert!(self_heal_should_skip(&crate::models::ServerStatus::Restarting.to_string()));
         assert!(self_heal_should_skip(&crate::models::ServerStatus::Updating.to_string()));
+        assert!(self_heal_should_skip(&crate::models::ServerStatus::Starting.to_string()));
+        assert!(self_heal_should_skip(&crate::models::ServerStatus::Stopped.to_string()));
     }
 
     #[test]
-    fn test_self_heal_does_not_skip_stable_statuses() {
-        // Self-heal must still run for every status it's actually meant to correct --
-        // this fix must not become a blanket "never self-heal" regression.
-        for status in ["running", "online", "stopped", "crashed", "starting"] {
+    fn test_self_heal_does_not_skip_active_or_crashed_statuses() {
+        // Self-heal must run for active and crashed statuses to reconcile state
+        for status in ["running", "online", "crashed"] {
             assert!(!self_heal_should_skip(status), "expected self-heal to run for status '{}'", status);
         }
     }

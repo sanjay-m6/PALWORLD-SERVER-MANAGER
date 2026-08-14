@@ -147,7 +147,10 @@ pub async fn rcon_send_command(
     }
 
     match state.0.send_command(server_id, &command).await {
-        Ok(response) => Ok(RconResponse { success: true, message: response.clone(), data: Some(response) }),
+        Ok(response) => {
+            let _ = app_handle.emit("rcon-status", RconStatusEvent { server_id, connected: true });
+            Ok(RconResponse { success: true, message: response.clone(), data: Some(response) })
+        }
         Err(e) => {
             let _ = app_handle.emit("rcon-status", RconStatusEvent { server_id, connected: false });
             Ok(RconResponse { success: false, message: e, data: None })

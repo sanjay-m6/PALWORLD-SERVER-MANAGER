@@ -96,22 +96,23 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({
   const heightClass = HEIGHT_CLASSES[height] ?? DEFAULT_HEIGHT_CLASS;
 
   return (
-    <div className={`glass-card border border-dark-750/30 bg-dark-900/60 p-4 rounded-xl space-y-2 ${colorVariant}`}>
+    <div className={`glass-card border border-white/[0.07] bg-slate-900/40 p-4 rounded-2xl space-y-3 ${colorVariant}`}>
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div
-            className="perf-chart-badge w-2 h-2 rounded-full"
+            className="w-2 h-2 rounded-full animate-pulse"
+            style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }}
           />
-          <span className="text-[10px] font-black uppercase tracking-wider text-dark-400">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-300">
             {label}
           </span>
         </div>
-        <div className="flex items-center gap-1">
-          <span className="text-sm font-black">
+        <div className="flex items-baseline gap-1">
+          <span className="text-base font-black text-slate-100 font-mono tracking-tight">
             {currentValue}
           </span>
-          <span className="text-[9px] text-dark-500 font-bold uppercase">{unit}</span>
+          <span className="text-[10px] text-slate-400 font-bold uppercase">{unit}</span>
         </div>
       </div>
 
@@ -119,21 +120,22 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({
       <div className={`relative ${heightClass}`}>
         {data.length < 2 ? (
           <div className="absolute inset-0 flex items-center justify-center">
-            <span className="text-[10px] text-dark-600 uppercase tracking-wider font-semibold">
-              Collecting data...
+            <span className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold animate-pulse">
+              Monitoring system metrics...
             </span>
           </div>
         ) : (
           <svg
             viewBox={`0 0 ${width} ${height}`}
             preserveAspectRatio="none"
-            className="w-full h-full"
+            className="w-full h-full overflow-visible"
           >
             {/* Gradient fill */}
             <defs>
               <linearGradient id={`grad-${label.replace(/\s+/g, '-')}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={color} stopOpacity="0.25" />
-                <stop offset="100%" stopColor={color} stopOpacity="0.02" />
+                <stop offset="0%" stopColor={color} stopOpacity="0.3" />
+                <stop offset="60%" stopColor={color} stopOpacity="0.08" />
+                <stop offset="100%" stopColor={color} stopOpacity="0" />
               </linearGradient>
             </defs>
 
@@ -145,7 +147,8 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({
                 y1={paddingTop + chartHeight * (1 - frac)}
                 x2={width}
                 y2={paddingTop + chartHeight * (1 - frac)}
-                stroke="rgba(255,255,255,0.04)"
+                stroke="rgba(255,255,255,0.05)"
+                strokeDasharray="3 3"
                 strokeWidth="1"
               />
             ))}
@@ -158,10 +161,10 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({
               d={path}
               fill="none"
               stroke={color}
-              strokeWidth="2"
+              strokeWidth="2.2"
               strokeLinecap="round"
               strokeLinejoin="round"
-              className="perf-chart-line"
+              style={{ filter: `drop-shadow(0 2px 6px ${color}66)` }}
             />
 
             {/* Current value dot */}
@@ -174,9 +177,11 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({
                   (data[data.length - 1].value / (externalMax ?? Math.max(...data.map((d) => d.value), 1))) *
                     chartHeight
                 }
-                r="3"
-                fill={color}
-                className="perf-chart-point"
+                r="3.5"
+                fill="#ffffff"
+                stroke={color}
+                strokeWidth="2"
+                style={{ filter: `drop-shadow(0 0 8px ${color})` }}
               />
             )}
           </svg>
@@ -185,16 +190,19 @@ export const PerformanceChart: React.FC<PerformanceChartProps> = ({
 
       {/* Footer stats */}
       {data.length >= 2 && (
-        <div className="flex items-center justify-between text-[9px] text-dark-500 font-mono pt-1 border-t border-dark-850/40">
-          <span>
-            Min: <span className="text-dark-300">{minVal.toFixed(1)}</span>
-          </span>
-          <span>
-            Avg: <span className="text-dark-300">{avgVal.toFixed(1)}</span>
-          </span>
-          <span>
-            Max: <span className="text-dark-300">{maxVal.toFixed(1)}</span>
-          </span>
+        <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono pt-2 border-t border-white/[0.05]">
+          <div className="flex items-center gap-1">
+            <span className="text-slate-500 uppercase">Min</span>
+            <span className="font-semibold text-slate-300">{minVal.toFixed(1)}</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="text-slate-500 uppercase">Avg</span>
+            <span className="font-semibold text-slate-300">{avgVal.toFixed(1)}</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="text-slate-500 uppercase">Max</span>
+            <span className="font-semibold text-slate-300">{maxVal.toFixed(1)}</span>
+          </div>
         </div>
       )}
     </div>

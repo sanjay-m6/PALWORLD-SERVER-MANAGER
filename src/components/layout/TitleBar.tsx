@@ -48,24 +48,29 @@ export const TitleBar: React.FC = () => {
   return (
     <div
       data-tauri-drag-region
-      className="relative z-20 flex items-center justify-between h-9 bg-dark-950/80 border-b border-dark-700/30 px-3 select-none"
+      className="relative z-30 flex items-center justify-between h-9 bg-slate-950/90 border-b border-white/[0.06] backdrop-blur-md px-3 select-none"
     >
       {/* Left: App Logo + Title */}
       <div data-tauri-no-drag className="flex items-center gap-2.5">
-        <div className="flex items-center justify-center w-5 h-5">
-          <img src={new URL('../../Asset/pal.png', import.meta.url).href} alt="Logo" className="w-4 h-4 object-contain" />
+        <div className="flex items-center justify-center w-5 h-5 rounded-md bg-cyan-500/10 border border-cyan-500/20 shadow-sm shadow-cyan-500/20">
+          <img src={new URL('../../Asset/pal.png', import.meta.url).href} alt="Logo" className="w-3.5 h-3.5 object-contain" />
         </div>
-        <span className="text-xs font-semibold text-dark-300 tracking-wider uppercase">
-          Palworld Server Manager - v{appVersion || '...'}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-bold text-slate-200 tracking-wider uppercase">
+            Palworld Server Manager
+          </span>
+          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+            v{appVersion || '1.11.0'}
+          </span>
+        </div>
       </div>
 
       {/* Right: Window Controls */}
-      <div data-tauri-no-drag className="flex items-center gap-0">
+      <div data-tauri-no-drag className="flex items-center gap-1">
         <button
           id="titlebar-minimize"
           onClick={handleMinimize}
-          className="flex items-center justify-center w-9 h-9 text-dark-400 hover:text-dark-200 hover:bg-dark-700/50 transition-colors"
+          className="flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-all duration-150 active:scale-95"
           aria-label="Minimize"
         >
           <svg width="10" height="1" viewBox="0 0 10 1" fill="currentColor">
@@ -75,7 +80,7 @@ export const TitleBar: React.FC = () => {
         <button
           id="titlebar-maximize"
           onClick={handleMaximize}
-          className="flex items-center justify-center w-9 h-9 text-dark-400 hover:text-dark-200 hover:bg-dark-700/50 transition-colors"
+          className="flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 transition-all duration-150 active:scale-95"
           aria-label="Maximize"
         >
           {isMaximized ? (
@@ -92,7 +97,7 @@ export const TitleBar: React.FC = () => {
         <button
           id="titlebar-close"
           onClick={handleClose}
-          className="flex items-center justify-center w-9 h-9 text-dark-400 hover:text-white hover:bg-error-500/80 transition-colors"
+          className="flex items-center justify-center w-7 h-7 rounded-lg text-slate-400 hover:text-white hover:bg-rose-500/90 transition-all duration-150 active:scale-95"
           aria-label="Close"
         >
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5">

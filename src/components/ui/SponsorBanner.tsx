@@ -52,29 +52,31 @@ export const SponsorBanner: React.FC = () => {
   };
 
   return (
-    <div className="glass-card p-4 flex flex-col sm:flex-row items-center justify-between gap-4 border border-dark-800 bg-dark-900/10">
+    <div className="glass-card p-4 flex flex-col sm:flex-row items-center justify-between gap-4 border border-white/[0.06] bg-slate-900/40 relative overflow-hidden">
+      <div className="absolute top-0 left-0 w-32 h-32 bg-rose-500/5 rounded-full blur-2xl pointer-events-none" />
+      
       {/* Left: Support message */}
-      <div className="flex items-center gap-3.5 w-full sm:w-auto">
-        <div className="flex-shrink-0 flex items-center justify-center w-10 h-10 rounded-full bg-dark-950/60 border border-rose-500/20">
-          <Heart className="w-5 h-5 text-rose-400" fill="currentColor" />
+      <div className="flex items-center gap-3.5 w-full sm:w-auto relative z-10">
+        <div className="flex-shrink-0 flex items-center justify-center w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/25 shadow-sm shadow-rose-500/20">
+          <Heart className="w-5 h-5 text-rose-400 animate-pulse" fill="currentColor" />
         </div>
         <div className="flex flex-col text-left">
-          <span className="text-xs font-bold text-dark-100 uppercase tracking-wider">
+          <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">
             Support the Development
           </span>
-          <span className="text-[10px] text-dark-400 mt-0.5">
-            Keep our Palworld Dedicated Server Manager running with a small contribution.
+          <span className="text-[11px] text-slate-400 mt-0.5">
+            Help maintain open-source Palworld Server Manager updates & features.
           </span>
         </div>
       </div>
 
       {/* Right: Action buttons */}
-      <div className="flex items-center gap-2.5 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
+      <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0 relative z-10">
         {SUPPORT_LINKS.map(link => (
           <button
             key={link.name}
             onClick={() => openUrl(link.url)}
-            className={`flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] flex-shrink-0 ${link.colorClass}`}
+            className={`flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all duration-200 hover:scale-[1.03] active:scale-[0.97] flex-shrink-0 ${link.colorClass}`}
           >
             {link.logo}
             <span>{link.name}</span>

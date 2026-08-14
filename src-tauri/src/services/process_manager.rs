@@ -528,6 +528,8 @@ impl ProcessManager {
             uptime
         };
 
+        let is_restart = matches!(reason, StopReason::ScheduledRestart);
+
         // Emit lifecycle event
         let _ = self.app_handle.emit("server-lifecycle", ServerLifecycleEvent {
             server_id,
@@ -538,30 +540,32 @@ impl ProcessManager {
             timestamp: chrono::Utc::now().to_rfc3339(),
         });
 
-        // Send Discord Stop Notification
-        let app_handle_clone = self.app_handle.clone();
-        let reason_str = reason.to_string();
-        tauri::async_runtime::spawn(async move {
-            if let Some(state) = app_handle_clone.try_state::<crate::AppState>() {
-                let server_name = match state.db.lock() {
-                    Ok(db) => db
-                        .get_all_servers()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .find(|s| s.id == server_id)
-                        .map(|s| s.name)
-                        .unwrap_or_else(|| format!("Server #{}", server_id)),
-                    Err(_) => format!("Server #{}", server_id),
-                };
-                let msg = format!("Palworld server has been stopped. Reason: {}.", reason_str);
-                let _ = crate::commands::discord::send_discord_notification(
-                    state,
-                    "stop".to_string(),
-                    server_name,
-                    msg,
-                ).await;
-            }
-        });
+        // Send Discord Stop Notification only if not restarting
+        if !is_restart {
+            let app_handle_clone = self.app_handle.clone();
+            let reason_str = reason.to_string();
+            tauri::async_runtime::spawn(async move {
+                if let Some(state) = app_handle_clone.try_state::<crate::AppState>() {
+                    let server_name = match state.db.lock() {
+                        Ok(db) => db
+                            .get_all_servers()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .find(|s| s.id == server_id)
+                            .map(|s| s.name)
+                            .unwrap_or_else(|| format!("Server #{}", server_id)),
+                        Err(_) => format!("Server #{}", server_id),
+                    };
+                    let msg = format!("Palworld server has been stopped. Reason: {}.", reason_str);
+                    let _ = crate::commands::discord::send_discord_notification(
+                        state,
+                        "stop".to_string(),
+                        server_name,
+                        msg,
+                    ).await;
+                }
+            });
+        }
     }
 
     pub fn is_process_alive(&self, pid: u32) -> bool {
@@ -637,7 +641,7 @@ impl ProcessManager {
                 if let Ok(servers) = db.get_all_servers() {
                     if let Some(server) = servers.iter().find(|s| s.id == server_id) {
                         let st = server.status.to_string();
-                        if st == "stopping" || st == "restarting" || st == "updating" {
+                        if st == "stopping" || st == "restarting" || st == "updating" || st == "stopped" || st == "starting" {
                             log::info!("[PROCESS] Skipping adoption of server {} (PID {}) because status is '{}'", server_id, pid, st);
                             return;
                         }

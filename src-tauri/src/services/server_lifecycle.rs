@@ -21,7 +21,7 @@ use crate::AppState;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 pub struct ServerLifecycleService {
     locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
@@ -78,11 +78,41 @@ impl ServerLifecycleService {
         let lock = self.lock_for(server_id);
         let _guard = lock.lock().await;
 
-        if state.process_manager.is_server_running(server_id) {
+        let server_name = {
+            if let Ok(db) = state.db.lock() {
+                db.get_all_servers().unwrap_or_default().into_iter()
+                    .find(|s| s.id == server_id)
+                    .map(|s| s.name)
+                    .unwrap_or_else(|| format!("Server #{}", server_id))
+            } else {
+                format!("Server #{}", server_id)
+            }
+        };
+
+        // Send dedicated Discord Restart notification
+        if let Some(state_handle) = app_handle.try_state::<crate::AppState>() {
+            let _ = crate::commands::discord::send_discord_notification(
+                state_handle,
+                "restart".to_string(),
+                server_name,
+                "Palworld server restart initiated. Saving world and restarting...".to_string(),
+            ).await;
+        }
+
+        let install_path = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.get_server_install_path(server_id)?
+        };
+
+        let is_running_tracked = state.process_manager.is_server_running(server_id);
+        let is_running_os = find_os_process_for_install_path(state, &install_path).await.is_some();
+
+        if is_running_tracked || is_running_os {
             if let Ok(db) = state.db.lock() {
                 let _ = db.update_server_status(server_id, "restarting");
+                let _ = db.update_server_last_started(server_id);
             }
-            self.stop_locked(app_handle, state, server_id, reason, false).await?;
+            self.stop_locked_internal(app_handle, state, server_id, reason, false, true).await?;
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
 
@@ -147,15 +177,10 @@ impl ServerLifecycleService {
 
         // Real, OS-level bind checks -- not just a lookup against our own database --
         // since this machine may be running other software (another game server,
-        // anything) that our database has no idea about. A port that isn't actually
-        // free here is exactly what leads Palworld to silently fall back to whatever
-        // port it finds free instead of the one we told it to use.
-        // Real, OS-level bind checks -- not just a lookup against our own database --
-        // since this machine may be running other software (another game server,
-        // anything) that our database has no idea about. Retry up to 5 times (1s interval)
+        // anything) that our database has no idea about. Retry up to 10 times (1s interval)
         // to handle OS socket TIME_WAIT cleanup during rapid stops/restarts.
         let mut ports_ready = false;
-        for attempt in 1..=5 {
+        for attempt in 1..=10 {
             let game_free = crate::services::network::NetworkUtils::is_udp_port_available(game_port);
             let query_free = crate::services::network::NetworkUtils::is_udp_port_available(query_port);
             let rcon_free = crate::services::network::NetworkUtils::is_tcp_port_available(rcon_port);
@@ -165,8 +190,8 @@ impl ServerLifecycleService {
                 ports_ready = true;
                 break;
             }
-            if attempt < 5 {
-                log::info!("[LIFECYCLE] Ports not yet available on attempt {}/5, waiting 1s for OS socket cleanup...", attempt);
+            if attempt < 10 {
+                log::info!("[LIFECYCLE] Ports not yet available on attempt {}/10, waiting 1s for OS socket cleanup...", attempt);
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         }
@@ -245,6 +270,18 @@ impl ServerLifecycleService {
         reason: StopReason,
         force: bool,
     ) -> Result<(), String> {
+        self.stop_locked_internal(app_handle, state, server_id, reason, force, false).await
+    }
+
+    async fn stop_locked_internal(
+        &self,
+        app_handle: &AppHandle,
+        state: &AppState,
+        server_id: i64,
+        reason: StopReason,
+        force: bool,
+        is_restart: bool,
+    ) -> Result<(), String> {
         let is_remote = {
             let db = state.db.lock().map_err(|e| e.to_string())?;
             let conn = db.get_connection()?;
@@ -265,16 +302,17 @@ impl ServerLifecycleService {
 
         {
             let db = state.db.lock().map_err(|e| e.to_string())?;
-            db.update_server_status(server_id, "stopping")?;
+            if is_restart {
+                db.update_server_status(server_id, "restarting")?;
+                let _ = db.update_server_last_started(server_id);
+            } else {
+                db.update_server_status(server_id, "stopping")?;
+            }
         }
 
         state.log_watcher.stop_watching(server_id);
 
-        // This is the fix: every stop, from every caller, marks the process as an
-        // intentional stop *before* anything else happens, unconditionally. The crash
-        // monitor only ever treats a process death as a real crash when this was never
-        // set -- there is no longer a code path that can stop a server without the
-        // crash monitor knowing about it.
+        // Mark the process as an intentional stop before anything else happens.
         let pid_before = state.process_manager.get_server_pid(server_id);
         state.process_manager.set_server_stopping(server_id, true);
 
@@ -283,15 +321,12 @@ impl ServerLifecycleService {
             graceful_done = execute_graceful_shutdown_sequence(app_handle, state, server_id).await;
         }
 
-        if graceful_done {
-            state.process_manager.untrack_server(server_id, reason);
-        } else {
-            // stop_server() does multi-second std::thread::sleep()s waiting out a
-            // graceful shutdown window before force-killing -- up to ~7.5s total on
-            // Windows, 5s on Unix. Left inline, that stalls this async task's worker
-            // thread for the same span; since Tauri's window/IPC handling shares that
-            // same worker pool, every stop (including as part of a restore) could
-            // stall the whole app, up to and including the window's own close button.
+        // Disconnect active RCON sessions so socket handles do not linger
+        if let Some(rcon_state) = app_handle.try_state::<crate::commands::rcon::RconState>() {
+            let _ = rcon_state.0.disconnect(server_id).await;
+        }
+
+        if !graceful_done {
             let pm = state.process_manager.clone();
             let reason_clone = reason.clone();
             let _ = tokio::task::spawn_blocking(move || pm.stop_server(server_id, reason_clone)).await;
@@ -299,10 +334,10 @@ impl ServerLifecycleService {
         }
 
         // Confirm the process is actually gone before declaring victory.
-        // Wait up to 8 seconds (16 x 500ms) to allow process exit & file flushing to complete cleanly.
+        // Wait up to 15 seconds (30 x 500ms) to allow process exit & file flushing to complete cleanly.
         let mut confirmed_stopped = false;
         if let Some(pid) = pid_before {
-            for _ in 0..16 {
+            for _ in 0..30 {
                 if !state.process_manager.is_process_alive(pid) {
                     confirmed_stopped = true;
                     break;
@@ -313,12 +348,17 @@ impl ServerLifecycleService {
             confirmed_stopped = true;
         }
 
-        // Give OS sockets a short 1s window to clear out TIME_WAIT state before marking stopped in DB
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // Untrack server only AFTER the process has confirmed exited on the OS
+        state.process_manager.untrack_server(server_id, reason);
+
+        // Give OS sockets a short 2s window to clear out TIME_WAIT state before marking stopped in DB
+        tokio::time::sleep(Duration::from_secs(2)).await;
 
         let db = state.db.lock().map_err(|e| e.to_string())?;
         if confirmed_stopped {
-            db.update_server_status(server_id, "stopped")?;
+            if !is_restart {
+                db.update_server_status(server_id, "stopped")?;
+            }
             Ok(())
         } else {
             log::error!("[LIFECYCLE] Server {} did not actually stop (PID {:?} still alive after kill attempts)", server_id, pid_before);
@@ -342,9 +382,14 @@ pub(crate) fn process_belongs_to_install_path(exe_path: &str, install_path: &str
     if exe_path.is_empty() || install_path.is_empty() {
         return false;
     }
-    let exe = std::path::Path::new(exe_path).to_path_buf();
-    let install = std::path::Path::new(install_path).to_path_buf();
-    exe.starts_with(&install)
+    let norm_exe = exe_path.replace('\\', "/").to_lowercase();
+    let norm_install = install_path.replace('\\', "/").to_lowercase();
+    let norm_exe_clean = norm_exe.strip_prefix("//?/").or_else(|| norm_exe.strip_prefix("\\\\?\\")).unwrap_or(&norm_exe);
+    let norm_install_clean = norm_install.strip_prefix("//?/").or_else(|| norm_install.strip_prefix("\\\\?\\")).unwrap_or(&norm_install);
+
+    let exe = std::path::Path::new(norm_exe_clean);
+    let install = std::path::Path::new(norm_install_clean);
+    exe.starts_with(install)
 }
 
 // Both of these are `async fn` that offload the actual sysinfo scan to the blocking
@@ -455,7 +500,8 @@ async fn execute_graceful_shutdown_sequence(app_handle: &AppHandle, state: &AppS
         } else {
             log::info!("[LIFECYCLE] World save requested successfully via REST API.");
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        // Allow time for save data to be written and flushed to disk
+        tokio::time::sleep(Duration::from_secs(3)).await;
 
         let (wait_time, message) = if player_count > 0 {
             log::info!("[LIFECYCLE] Active players detected ({}). Sending 30s countdown via REST API.", player_count);
@@ -465,7 +511,8 @@ async fn execute_graceful_shutdown_sequence(app_handle: &AppHandle, state: &AppS
         };
 
         if client.shutdown(wait_time, message).await.is_ok() {
-            let poll_attempts = (wait_time + 10) * 2;
+            // Poll for process exit: wait_time + 40 seconds (80 attempts x 500ms)
+            let poll_attempts = (wait_time + 40) * 2;
             for _ in 0..poll_attempts {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 if let Some(pid) = pid_opt {
@@ -507,12 +554,14 @@ async fn execute_graceful_shutdown_sequence(app_handle: &AppHandle, state: &AppS
 
                 log::info!("[LIFECYCLE] Triggering RCON Save command...");
                 let _ = rcon_state.0.send_command(server_id, "Save").await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                // Allow time for save data to be written and flushed to disk
+                tokio::time::sleep(Duration::from_secs(3)).await;
 
                 log::info!("[LIFECYCLE] Triggering RCON Shutdown command...");
                 let _ = rcon_state.0.send_command(server_id, "Shutdown 1 Server_stopping_now!").await;
 
-                for _ in 0..20 {
+                // Wait up to 40 seconds (80 attempts x 500ms) for clean save & exit
+                for _ in 0..80 {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                     if let Some(pid) = pid_opt {
                         if !state.process_manager.is_process_alive(pid) {
@@ -546,6 +595,18 @@ mod tests {
         assert!(process_belongs_to_install_path(
             "c:/servers/pal/pal/binaries/win64/palserver-win64-shipping-cmd.exe",
             "c:/servers/pal"
+        ));
+    }
+
+    #[test]
+    fn test_process_belongs_to_install_path_matches_windows_backslashes_and_case() {
+        assert!(process_belongs_to_install_path(
+            r"C:\Servers\Pal\Pal\Binaries\Win64\PalServer-Win64-Shipping-Cmd.exe",
+            "c:/servers/pal"
+        ));
+        assert!(process_belongs_to_install_path(
+            r"\\?\C:\Servers\Pal\PalServer.exe",
+            r"C:\servers\pal"
         ));
     }
 
