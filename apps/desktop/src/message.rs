@@ -1,3 +1,4 @@
+use iced::widget::image;
 use iced::window;
 use psm_core::AppEvent;
 
@@ -8,6 +9,7 @@ use crate::navigation::Route;
 #[derive(Debug, Clone)]
 pub enum Message {
     InitCompleted(Result<InitSuccess, String>),
+    BackdropReady(Option<image::Handle>),
     RetryInit,
     Navigate(Route),
     ToggleAppearance,

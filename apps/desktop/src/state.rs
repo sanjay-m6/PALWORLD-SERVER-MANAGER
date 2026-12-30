@@ -4,11 +4,12 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use iced::widget::image;
 use psm_core::events::EventBus;
 use psm_core::models::Server;
 use psm_core::{redact::redact_sensitive_text, AppEvent};
 use psm_services::ServiceHub;
-use psm_theme::AppearanceMode;
+use psm_theme::{AppearanceMode, ThemeConfig};
 
 use crate::navigation::Route;
 use crate::windows::WindowRegistry;
@@ -38,7 +39,8 @@ pub struct AppState {
     pub db_status: DatabaseStatus,
     pub servers: Vec<Server>,
     pub selected_route: Route,
-    pub appearance: AppearanceMode,
+    pub theme: ThemeConfig,
+    pub backdrop: Option<image::Handle>,
     pub recent_events: VecDeque<String>,
     pub shutdown_in_progress: bool,
     pub events: EventBus,
@@ -55,7 +57,16 @@ impl AppState {
             db_status: DatabaseStatus::default(),
             servers: Vec::new(),
             selected_route: Route::Foundation,
-            appearance: AppearanceMode::DarkLiquidGlass,
+            theme: ThemeConfig {
+                mode: if safe_mode {
+                    AppearanceMode::DarkOpaqueFallback
+                } else {
+                    AppearanceMode::DarkGlass
+                },
+                safe_mode,
+                ..ThemeConfig::default()
+            },
+            backdrop: None,
             recent_events: VecDeque::with_capacity(MAX_RECENT_EVENTS),
             shutdown_in_progress: false,
             events: EventBus::default(),
@@ -126,5 +137,15 @@ mod tests {
         state.begin_retry();
         assert_eq!(state.init_phase, InitPhase::Initializing);
         assert!(!state.db_status.connected);
+    }
+
+    #[test]
+    fn safe_mode_defaults_to_opaque_fallback() {
+        let state = AppState::new(true);
+        assert_eq!(state.theme.mode, AppearanceMode::DarkOpaqueFallback);
+        assert_eq!(
+            state.theme.material_capability(),
+            psm_theme::MaterialCapability::Level4OpaqueFallback
+        );
     }
 }

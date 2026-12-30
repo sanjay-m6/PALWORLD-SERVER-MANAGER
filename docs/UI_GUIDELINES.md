@@ -1,54 +1,16 @@
-# UI Guidelines — Liquid Glass + Fluent Native Design
+# Native Rust UI Guidelines
 
-## Visual Identity Tokens (`crates/theme`)
+All permanent rules are mirrored in `AGENTS.md` (`UI RULE 01`–`UI RULE 25`).
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| Background | `#0B1019` | Primary window canvas |
-| Secondary background | `#111925` | Navigation rails, headers, recessed areas |
-| Surface | `#182331` | Cards, panels, interactive containers |
-| Primary accent | `#38D5F5` | Focus rings, primary actions, active states |
-| Secondary accent | `#818CF8` | Secondary highlights, metadata accents |
-| Success | `#34D399` | Healthy / connected / online states |
-| Warning | `#FBBF24` | Safe mode, pending phases, caution states |
-| Error / Danger | `#F87171` | Failed init, errors, destructive actions |
-| Primary text | `#F4F7FB` | Titles and body text |
-| Secondary text | `#A0AEC0` | Labels, hints, metadata |
-
-## Geometry & Spacing
-- Spacing follows a **4px / 8px** grid (`4, 8, 12, 16, 20, 24, 32, 40`).
-- Corner radii: window `16px`, panel `14px`, button `9px`, badge `999px` (pill).
-- Borders: subtle translucent `1px` edge strokes that maintain clear contrast.
-
-## Typography
-- Primary UI font: `Inter` (planned local bundle in Phase 2; system sans fallback in Phase 1).
-- Console / paths / identifiers: `JetBrains Mono` (planned local bundle in Phase 2; system monospace fallback in Phase 1).
-- No remote Google Fonts or runtime CDN downloads.
-
-## Iconography
-- Planned local icon set: `Lucide` SVG icons (Phase 2).
-- No emoji as production navigation icons.
-- No mixed icon libraries.
-
-## Glass & Opaque Fallbacks
-- Translucent surface fills must preserve readable foreground contrast (`>= 4.5:1` target for body copy).
-- `AppearanceMode::DarkOpaqueFallback` provides zero-blur solid surfaces for lower-cost rendering or constrained GPU drivers.
-
-## Animation Durations (Reserved Tokens for Phase 2+)
-- Button hover: `120ms`
-- Button press: `80ms`
-- Dropdown: `150ms`
-- Sidebar expansion: `220ms`
-- Tab transition: `180ms`
-- Modal opening: `200ms`
-- Notification: `240ms`
-- Page transition: `220ms`
-- Splash transition: `300ms`
-- Chart transition: `350ms`
-- Animations must halt redraws completely when idle.
-
-## Responsive & DPI Requirements
-- Initial window: `1400 × 900` logical pixels, centered.
-- Minimum supported size: `1024 × 640` logical pixels (updated from legacy `1200 × 700`).
-- Use scrollable containers and flexible column/row layouts to adapt cleanly at smaller dimensions and high-DPI scaling (`perMonitorV2`).
-- Phase 1 uses standard native window decorations; custom frameless title bar moves to Phase 4.
+## Core Principles
+1. **100% Native Rust UI:** Built strictly on Iced 0.14.0 + WGPU 27. Never reintroduce Tauri, React, WebView, HTML/CSS, JS/TS, or Node tooling.
+2. **Strict Crate Boundaries:**
+   - `psm-theme` owns appearance modes, color palettes, semantic tokens, typography specs, spacing, radius, borders, elevation, opacity, density, motion durations, glass material resolution, and Iced widget style functions.
+   - `psm-ui` owns reusable widgets, embedded fonts, cached Lucide SVG icons, cached pre-blurred backdrop generation, the bounded demand-driven animation registry, keyboard/focus helpers, and responsive layout helpers. `psm-ui` MUST NOT depend on `psm-database`, `psm-services`, or `psm-platform`.
+   - `psm-desktop` composes `psm-theme` and `psm-ui` with typed service handles from `psm-services` and `psm-platform`.
+3. **Centralized Tokens Only:** Never scatter hardcoded hex colors, font sizes, spacing constants, border radii, or animation durations inside view modules.
+4. **Honest Visual States:** Support Normal, Hovered, Pressed, Focused, Selected, Disabled, Loading, and Error states. Never show fabricated percentages, mock servers, or fake connection statuses in production views.
+5. **Local Assets Only:** Zero runtime CDNs, remote fonts, or emoji navigation icons. Use bundled `Inter`, `JetBrains Mono`, and `psm_ui::Icon`.
+6. **Demand-Driven Motion:** Do not add a permanent 60/120 FPS tick subscription. Only request frames via `AnimationRegistry::tick_subscription()` while at least one transition is active, and honor `MotionPreference::Reduced`.
+7. **Restrained Glass & Hierarchy:** Keep shadows subtle, limit pill shapes to status badges/toggles/segmented controls, avoid deeply nested identical cards, and preserve legible contrast on every composited surface (opaque fallback in safe mode, opaque themes, high contrast, and reduced transparency).
+8. **Gallery Isolation:** Demonstration fixtures live strictly inside `apps/desktop/src/gallery/` behind `--features ui-gallery` and tests.

@@ -2,6 +2,8 @@
 
 mod app;
 mod bootstrap;
+#[cfg(feature = "ui-gallery")]
+mod gallery;
 mod message;
 mod navigation;
 mod state;
@@ -42,6 +44,30 @@ fn main() -> iced::Result {
         show_fatal_error("Critical Error — Palworld Server Manager", &body);
     }));
 
+    let window_settings = window::Settings {
+        size: Size::new(1400.0, 900.0),
+        min_size: Some(Size::new(1024.0, 640.0)),
+        position: window::Position::Centered,
+        decorations: true,
+        exit_on_close_request: false,
+        icon: load_window_icon(),
+        ..window::Settings::default()
+    };
+
+    #[cfg(feature = "ui-gallery")]
+    if args.iter().any(|a| a == "--ui-gallery") {
+        let capture_dir = args
+            .iter()
+            .position(|a| a == "--capture-screenshots")
+            .and_then(|idx| args.get(idx + 1))
+            .map(std::path::PathBuf::from);
+        tracing::info!(
+            ?capture_dir,
+            "Launching isolated Phase 2 UI component gallery"
+        );
+        return gallery::run(window_settings, capture_dir);
+    }
+
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         safe_mode,
@@ -59,16 +85,6 @@ fn main() -> iced::Result {
             tracing::warn!(error = %err, "Single-instance guard unavailable; continuing cautiously");
             None
         }
-    };
-
-    let window_settings = window::Settings {
-        size: Size::new(1400.0, 900.0),
-        min_size: Some(Size::new(1024.0, 640.0)),
-        position: window::Position::Centered,
-        decorations: true,
-        exit_on_close_request: false,
-        icon: load_window_icon(),
-        ..window::Settings::default()
     };
 
     app::run(safe_mode, window_settings)

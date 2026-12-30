@@ -10,6 +10,9 @@ repository.workspace = true
 name = "palworld-server-manager"
 path = "src/main.rs"
 
+[features]
+ui-gallery = []
+
 [dependencies]
 psm-core = { workspace = true }
 psm-database = { workspace = true }

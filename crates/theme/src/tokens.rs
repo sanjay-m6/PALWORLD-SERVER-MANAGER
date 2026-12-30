@@ -1,77 +1,43 @@
-//! Design tokens defining the Liquid Glass + Windows Fluent dark identity.
+//! Backwards-compatible Phase 1 token facade re-exporting updated Phase 2 values.
 
-/// Color hex constants matching `docs/UI_GUIDELINES.md`.
+pub use crate::borders as border;
+pub use crate::opacity;
+pub use crate::palette::dark as color_dark;
+pub use crate::radius;
+pub use crate::spacing;
+pub use crate::typography;
+
 pub mod color {
-    pub const BG_PRIMARY: u32 = 0x0B_10_19;
-    pub const BG_SECONDARY: u32 = 0x11_19_25;
-    pub const SURFACE: u32 = 0x18_23_31;
-    pub const SURFACE_ELEVATED: u32 = 0x1F_2D_3F;
-    pub const BORDER_SUBTLE: u32 = 0x2B_3A_4F;
-    pub const ACCENT_PRIMARY: u32 = 0x38_D5_F5;
-    pub const ACCENT_SECONDARY: u32 = 0x81_8C_F8;
-    pub const SUCCESS: u32 = 0x34_D3_99;
-    pub const WARNING: u32 = 0xFB_BF_24;
-    pub const DANGER: u32 = 0xF8_71_71;
-    pub const TEXT_PRIMARY: u32 = 0xF4_F7_FB;
-    pub const TEXT_SECONDARY: u32 = 0xA0_AE_C0;
+    use crate::palette::dark;
+    pub const BG_PRIMARY: u32 = dark::BG_PRIMARY;
+    pub const BG_SECONDARY: u32 = dark::BG_SECONDARY;
+    pub const SURFACE: u32 = dark::SURFACE;
+    pub const SURFACE_ELEVATED: u32 = dark::SURFACE_ELEVATED;
+    pub const SURFACE_SELECTED: u32 = dark::SURFACE_SELECTED;
+    pub const BORDER_SUBTLE: u32 = dark::BORDER_SUBTLE;
+    pub const ACCENT_PRIMARY: u32 = dark::ACCENT_PRIMARY;
+    pub const ACCENT_SECONDARY: u32 = dark::ACCENT_SECONDARY;
+    pub const SUCCESS: u32 = dark::SUCCESS;
+    pub const WARNING: u32 = dark::WARNING;
+    pub const DANGER: u32 = dark::DANGER;
+    pub const TEXT_PRIMARY: u32 = dark::TEXT_PRIMARY;
+    pub const TEXT_SECONDARY: u32 = dark::TEXT_SECONDARY;
+    pub const TEXT_MUTED: u32 = dark::TEXT_MUTED;
 }
 
-/// Opacity constants keeping translucent surfaces readable with clear contrast.
-pub mod opacity {
-    pub const GLASS_SURFACE: f32 = 0.86;
-    pub const GLASS_SURFACE_ELEVATED: f32 = 0.92;
-    pub const GLASS_BORDER: f32 = 0.35;
-    pub const BADGE_FILL: f32 = 0.16;
-    pub const OPAQUE: f32 = 1.0;
-}
-
-/// Spacing scale based on a 4px / 8px grid.
-pub mod spacing {
-    pub const XS: f32 = 4.0;
-    pub const SM: f32 = 8.0;
-    pub const MD: f32 = 12.0;
-    pub const LG: f32 = 16.0;
-    pub const XL: f32 = 20.0;
-    pub const XXL: f32 = 24.0;
-    pub const XXXL: f32 = 32.0;
-}
-
-/// Corner radii tokens (logical pixels).
-pub mod radius {
-    pub const WINDOW: f32 = 16.0;
-    pub const PANEL: f32 = 14.0;
-    pub const BUTTON: f32 = 9.0;
-    pub const PILL: f32 = 999.0;
-}
-
-/// Border width tokens.
-pub mod border {
-    pub const HAIRLINE: f32 = 1.0;
-    pub const EMPHASIS: f32 = 1.5;
-}
-
-/// Typography tokens (system fallback in Phase 1; local Inter / JetBrains Mono in Phase 2).
-pub mod typography {
-    pub const UI_FONT_FAMILY: &str = "Inter";
-    pub const MONO_FONT_FAMILY: &str = "JetBrains Mono";
-    pub const TITLE_XL: f32 = 24.0;
-    pub const TITLE_LG: f32 = 18.0;
-    pub const TITLE_MD: f32 = 15.0;
-    pub const BODY: f32 = 13.5;
-    pub const CAPTION: f32 = 12.0;
-    pub const MICRO: f32 = 11.0;
-}
-
-/// Standard animation duration tokens (milliseconds) reserved for Phase 2+.
 pub mod animation_ms {
-    pub const BUTTON_HOVER: u64 = 120;
-    pub const BUTTON_PRESS: u64 = 80;
-    pub const DROPDOWN: u64 = 150;
-    pub const SIDEBAR_EXPAND: u64 = 220;
-    pub const TAB_TRANSITION: u64 = 180;
-    pub const MODAL_OPEN: u64 = 200;
-    pub const NOTIFICATION: u64 = 240;
-    pub const PAGE_TRANSITION: u64 = 220;
-    pub const SPLASH_TRANSITION: u64 = 300;
-    pub const CHART_TRANSITION: u64 = 350;
+    use crate::motion::MotionDurations;
+    pub const BUTTON_HOVER: u64 = MotionDurations::BUTTON_HOVER_MS;
+    pub const BUTTON_PRESS: u64 = MotionDurations::BUTTON_PRESS_MS;
+    pub const CHECKBOX: u64 = MotionDurations::CHECKBOX_MS;
+    pub const TOGGLE: u64 = MotionDurations::TOGGLE_MS;
+    pub const DROPDOWN: u64 = MotionDurations::DROPDOWN_MS;
+    pub const TOOLTIP: u64 = MotionDurations::TOOLTIP_MS;
+    pub const TAB_INDICATOR: u64 = MotionDurations::TAB_INDICATOR_MS;
+    pub const SIDEBAR_EXPAND: u64 = MotionDurations::SIDEBAR_EXPAND_MS;
+    pub const MODAL_OPEN: u64 = MotionDurations::MODAL_MS;
+    pub const NOTIFICATION: u64 = MotionDurations::TOAST_MS;
+    pub const PAGE_TRANSITION: u64 = MotionDurations::PAGE_TRANSITION_MS;
+    pub const SPLASH_TRANSITION: u64 = MotionDurations::SPLASH_TRANSITION_MS;
+    pub const CHART_TRANSITION: u64 = MotionDurations::CHART_TRANSITION_MS;
 }

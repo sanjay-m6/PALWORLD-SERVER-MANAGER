@@ -79,4 +79,23 @@ impl Route {
     pub fn is_implemented(self) -> bool {
         self.target_phase().is_none()
     }
+
+    pub fn icon(self) -> psm_ui::Icon {
+        match self {
+            Route::Foundation => psm_ui::Icon::Layers,
+            Route::Dashboard => psm_ui::Icon::Dashboard,
+            Route::CreateServer => psm_ui::Icon::Plus,
+            Route::Installations => psm_ui::Icon::Download,
+            Route::ServerOverview => psm_ui::Icon::Server,
+            Route::ConfigEditor => psm_ui::Icon::FileCog,
+            Route::ConsoleAndLogs => psm_ui::Icon::Terminal,
+            Route::Players => psm_ui::Icon::Users,
+            Route::Backups => psm_ui::Icon::Archive,
+            Route::Scheduler => psm_ui::Icon::CalendarClock,
+            Route::Mods => psm_ui::Icon::Puzzle,
+            Route::NetworkAndFirewall => psm_ui::Icon::Network,
+            Route::Discord => psm_ui::Icon::Bot,
+            Route::Settings => psm_ui::Icon::Settings,
+        }
+    }
 }

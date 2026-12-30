@@ -55,3 +55,31 @@ cargo build --release -p psm-desktop
 - Never touch a user's real `palworld_manager.db` or live Palworld server installation in tests.
 - Never trigger real Windows startup registry writes, firewall edits, UAC elevation, SteamCMD downloads, or Discord messages during automated tests.
 - Always use `tempfile::tempdir()` and synthetic fixtures.
+
+## Permanent Native Rust UI Rules (Phase 2)
+
+- **UI RULE 01:** All frontend implementation must remain native Rust.
+- **UI RULE 02:** Use the existing Iced 0.14 architecture; verify APIs against the installed version; never introduce another desktop UI framework.
+- **UI RULE 03:** Use the existing WGPU integration; avoid duplicate WGPU or Winit versions.
+- **UI RULE 04:** Never introduce Tauri, React, HTML/CSS rendering, JS/TS, Electron, Chromium, WebView, Node-based frontend tooling, or browser animation libraries.
+- **UI RULE 05:** Every visual component must use centralized design tokens.
+- **UI RULE 06:** Do not scatter hardcoded colors, spacing, typography, or animation durations throughout views.
+- **UI RULE 07:** All reusable components belong in `psm-ui`; all centralized appearance tokens belong in `psm-theme`.
+- **UI RULE 08:** `psm-ui` must remain independent of database access, server management services, and OS operations.
+- **UI RULE 09:** All UI components communicate through typed Rust messages.
+- **UI RULE 10:** Do not place long-running operations inside view functions.
+- **UI RULE 11:** Avoid allocating large collections during redraws.
+- **UI RULE 12:** Do not introduce a permanent animation loop.
+- **UI RULE 13:** Only request animation frames while an animation is active.
+- **UI RULE 14:** Every interactive component must define applicable states: Normal, Hovered, Pressed, Focused, Selected, Disabled, Loading, Error.
+- **UI RULE 15:** Every interactive component must support appropriate keyboard interaction.
+- **UI RULE 16:** All icons and fonts must be available locally.
+- **UI RULE 17:** Do not use emoji as application interface icons.
+- **UI RULE 18:** Do not use excessively rounded rectangles for every element.
+- **UI RULE 19:** Do not use gradients everywhere.
+- **UI RULE 20:** Do not use decorative effects that reduce text readability.
+- **UI RULE 21:** Do not create repetitive nested cards without meaningful visual hierarchy.
+- **UI RULE 22:** Never display fictional production data; development fixtures remain isolated to tests and `ui-gallery`.
+- **UI RULE 23:** Respect reduced-motion preferences.
+- **UI RULE 24:** Support high-DPI rendering and responsive layouts.
+- **UI RULE 25:** Every new reusable component must have documented usage and meaningful verification.

@@ -1,78 +1,171 @@
-//! Appearance modes and conversion helpers into `iced::Color` / `iced::Theme`.
+//! Appearance modes, runtime theme configuration, and Phase 1 compatibility `Palette`.
 
 use iced::{theme::Palette as IcedPalette, Color, Theme};
 
-use crate::tokens::{color, opacity};
+use crate::accessibility::AccessibilityPrefs;
+use crate::density::Density;
+use crate::glass::{MaterialCapability, MaterialVariant};
+use crate::motion::MotionPreference;
+use crate::semantic::SemanticColors;
 
-/// Supports frosted translucent panels plus a lower-cost solid opaque fallback.
+/// Supported appearance modes across normal, opaque fallback, light, and high-contrast themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AppearanceMode {
     #[default]
-    DarkLiquidGlass,
+    DarkGlass,
     DarkOpaqueFallback,
+    LightGlass,
+    LightOpaque,
+    HighContrast,
 }
 
 impl AppearanceMode {
+    pub const ALL: &'static [AppearanceMode] = &[
+        AppearanceMode::DarkGlass,
+        AppearanceMode::DarkOpaqueFallback,
+        AppearanceMode::LightGlass,
+        AppearanceMode::LightOpaque,
+        AppearanceMode::HighContrast,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
-            AppearanceMode::DarkLiquidGlass => "Liquid Glass (Dark)",
-            AppearanceMode::DarkOpaqueFallback => "Opaque Fallback (Dark)",
+            AppearanceMode::DarkGlass => "Dark Glass",
+            AppearanceMode::DarkOpaqueFallback => "Dark Opaque",
+            AppearanceMode::LightGlass => "Light Glass",
+            AppearanceMode::LightOpaque => "Light Opaque",
+            AppearanceMode::HighContrast => "High Contrast",
         }
     }
 
     pub fn toggle(self) -> Self {
         match self {
-            AppearanceMode::DarkLiquidGlass => AppearanceMode::DarkOpaqueFallback,
-            AppearanceMode::DarkOpaqueFallback => AppearanceMode::DarkLiquidGlass,
+            AppearanceMode::DarkGlass => AppearanceMode::DarkOpaqueFallback,
+            AppearanceMode::DarkOpaqueFallback => AppearanceMode::LightGlass,
+            AppearanceMode::LightGlass => AppearanceMode::LightOpaque,
+            AppearanceMode::LightOpaque => AppearanceMode::HighContrast,
+            AppearanceMode::HighContrast => AppearanceMode::DarkGlass,
         }
     }
 
+    pub fn is_glass(self) -> bool {
+        matches!(self, AppearanceMode::DarkGlass | AppearanceMode::LightGlass)
+    }
+
+    pub fn semantic(self) -> SemanticColors {
+        SemanticColors::for_mode(self, false)
+    }
+
+    /// Backwards-compatible Phase 1 palette projection.
     pub fn palette(self) -> Palette {
-        let surface_alpha = match self {
-            AppearanceMode::DarkLiquidGlass => opacity::GLASS_SURFACE,
-            AppearanceMode::DarkOpaqueFallback => opacity::OPAQUE,
-        };
-        let elevated_alpha = match self {
-            AppearanceMode::DarkLiquidGlass => opacity::GLASS_SURFACE_ELEVATED,
-            AppearanceMode::DarkOpaqueFallback => opacity::OPAQUE,
-        };
-        let border_alpha = match self {
-            AppearanceMode::DarkLiquidGlass => opacity::GLASS_BORDER,
-            AppearanceMode::DarkOpaqueFallback => opacity::OPAQUE,
-        };
+        let s = self.semantic();
         Palette {
-            bg_primary: rgb(color::BG_PRIMARY, 1.0),
-            bg_secondary: rgb(color::BG_SECONDARY, 1.0),
-            surface: rgb(color::SURFACE, surface_alpha),
-            surface_elevated: rgb(color::SURFACE_ELEVATED, elevated_alpha),
-            border: rgb(color::BORDER_SUBTLE, border_alpha),
-            accent_primary: rgb(color::ACCENT_PRIMARY, 1.0),
-            accent_secondary: rgb(color::ACCENT_SECONDARY, 1.0),
-            success: rgb(color::SUCCESS, 1.0),
-            warning: rgb(color::WARNING, 1.0),
-            danger: rgb(color::DANGER, 1.0),
-            text_primary: rgb(color::TEXT_PRIMARY, 1.0),
-            text_secondary: rgb(color::TEXT_SECONDARY, 1.0),
+            bg_primary: s.background,
+            bg_secondary: s.background_secondary,
+            surface: s.surface,
+            surface_elevated: s.surface_elevated,
+            border: s.border_subtle,
+            accent_primary: s.accent,
+            accent_secondary: s.accent_secondary,
+            success: s.success,
+            warning: s.warning,
+            danger: s.danger,
+            text_primary: s.text_primary,
+            text_secondary: s.text_secondary,
         }
     }
 
     pub fn iced_theme(self) -> Theme {
-        let p = self.palette();
+        let s = self.semantic();
         Theme::custom(
             self.label().to_string(),
             IcedPalette {
-                background: p.bg_primary,
-                text: p.text_primary,
-                primary: p.accent_primary,
-                success: p.success,
-                warning: p.warning,
-                danger: p.danger,
+                background: s.background,
+                text: s.text_primary,
+                primary: s.accent,
+                success: s.success,
+                warning: s.warning,
+                danger: s.danger,
             },
         )
     }
 }
 
-/// Concrete resolved color palette for the active appearance mode.
+/// Complete resolved theme context threaded through `psm-ui` widgets.
+#[derive(Debug, Clone, Copy)]
+pub struct ThemeConfig {
+    pub mode: AppearanceMode,
+    pub density: Density,
+    pub a11y: AccessibilityPrefs,
+    pub safe_mode: bool,
+    pub has_cached_backdrop: bool,
+    pub animation_speed: f32,
+}
+
+impl Default for ThemeConfig {
+    fn default() -> Self {
+        Self {
+            mode: AppearanceMode::DarkGlass,
+            density: Density::Comfortable,
+            a11y: AccessibilityPrefs::default(),
+            safe_mode: false,
+            has_cached_backdrop: false,
+            animation_speed: 1.0,
+        }
+    }
+}
+
+impl ThemeConfig {
+    pub fn effective_mode(&self) -> AppearanceMode {
+        if self.a11y.high_contrast {
+            AppearanceMode::HighContrast
+        } else if self.safe_mode && self.mode.is_glass() {
+            match self.mode {
+                AppearanceMode::LightGlass => AppearanceMode::LightOpaque,
+                _ => AppearanceMode::DarkOpaqueFallback,
+            }
+        } else {
+            self.mode
+        }
+    }
+
+    pub fn colors(&self) -> SemanticColors {
+        SemanticColors::for_mode(self.effective_mode(), self.a11y.reduced_transparency)
+    }
+
+    pub fn material_capability(&self) -> MaterialCapability {
+        let mode = self.effective_mode();
+        if self.safe_mode || self.a11y.reduced_transparency || !mode.is_glass() {
+            MaterialCapability::Level4OpaqueFallback
+        } else if self.has_cached_backdrop {
+            MaterialCapability::Level2CachedBackdrop
+        } else {
+            MaterialCapability::Level3TranslucentTint
+        }
+    }
+
+    pub fn glass(&self, variant: MaterialVariant) -> crate::glass::GlassSpec {
+        crate::glass::resolve_glass(variant, self)
+    }
+
+    pub fn motion_preference(&self) -> MotionPreference {
+        if self.a11y.reduced_motion {
+            MotionPreference::Reduced
+        } else {
+            MotionPreference::Full
+        }
+    }
+
+    pub fn scaled_font(&self, base_px: f32) -> f32 {
+        (base_px * self.a11y.clamped_text_scale()).round()
+    }
+
+    pub fn iced_theme(&self) -> Theme {
+        self.effective_mode().iced_theme()
+    }
+}
+
+/// Phase 1 compatibility palette struct.
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub bg_primary: Color,
@@ -107,11 +200,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn toggle_switches_between_glass_and_opaque() {
-        let mode = AppearanceMode::DarkLiquidGlass;
-        assert!(mode.palette().surface.a < 1.0);
-        let fallback = mode.toggle();
-        assert_eq!(fallback, AppearanceMode::DarkOpaqueFallback);
-        assert_eq!(fallback.palette().surface.a, 1.0);
+    fn cycles_through_all_five_modes() {
+        let m = AppearanceMode::DarkGlass;
+        assert_eq!(m.toggle(), AppearanceMode::DarkOpaqueFallback);
+        assert_eq!(m.toggle().toggle(), AppearanceMode::LightGlass);
+        assert_eq!(m.toggle().toggle().toggle(), AppearanceMode::LightOpaque);
+        assert_eq!(
+            m.toggle().toggle().toggle().toggle(),
+            AppearanceMode::HighContrast
+        );
+        assert_eq!(
+            m.toggle().toggle().toggle().toggle().toggle(),
+            AppearanceMode::DarkGlass
+        );
+    }
+
+    #[test]
+    fn safe_mode_selects_level4_opaque_fallback() {
+        let cfg = ThemeConfig {
+            mode: AppearanceMode::DarkGlass,
+            safe_mode: true,
+            has_cached_backdrop: true,
+            ..ThemeConfig::default()
+        };
+        assert_eq!(cfg.effective_mode(), AppearanceMode::DarkOpaqueFallback);
+        assert_eq!(
+            cfg.material_capability(),
+            MaterialCapability::Level4OpaqueFallback
+        );
     }
 }

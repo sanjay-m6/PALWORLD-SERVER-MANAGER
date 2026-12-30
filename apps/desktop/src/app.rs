@@ -1,6 +1,7 @@
-//! Iced application wiring, lifecycle handling, and graceful shutdown.
+//! Iced application wiring, bundled font registration, lifecycle handling, and graceful shutdown.
 
 use iced::{window, Element, Subscription, Task, Theme};
+use psm_ui::assets::{bundled_fonts, cached_blurred_backdrop};
 
 use crate::bootstrap::initialize_backend;
 use crate::message::Message;
@@ -9,7 +10,7 @@ use crate::subscriptions::subscriptions;
 use crate::views;
 
 pub fn run(safe_mode: bool, window_settings: window::Settings) -> iced::Result {
-    iced::application(
+    let mut app = iced::application(
         move || PalworldApp::boot(safe_mode),
         PalworldApp::update,
         PalworldApp::view,
@@ -17,8 +18,13 @@ pub fn run(safe_mode: bool, window_settings: window::Settings) -> iced::Result {
     .title(PalworldApp::title)
     .theme(PalworldApp::theme)
     .subscription(PalworldApp::subscription)
-    .window(window_settings)
-    .run()
+    .window(window_settings);
+
+    // Register local Inter v4.1 and JetBrains Mono v2.304 fonts once before frame 1.
+    for font_bytes in bundled_fonts() {
+        app = app.font(font_bytes);
+    }
+    app.run()
 }
 
 struct PalworldApp {
@@ -29,10 +35,24 @@ impl PalworldApp {
     fn boot(safe_mode: bool) -> (Self, Task<Message>) {
         let state = AppState::new(safe_mode);
         let events = state.events.clone();
-        let task = Task::perform(
+        let init_task = Task::perform(
             initialize_backend(events, safe_mode),
             Message::InitCompleted,
         );
+        let task = if safe_mode {
+            init_task
+        } else {
+            let backdrop_task = Task::perform(
+                async {
+                    tokio::task::spawn_blocking(cached_blurred_backdrop)
+                        .await
+                        .ok()
+                        .flatten()
+                },
+                Message::BackdropReady,
+            );
+            Task::batch([init_task, backdrop_task])
+        };
         (Self { state }, task)
     }
 
@@ -45,7 +65,7 @@ impl PalworldApp {
     }
 
     fn theme(&self) -> Theme {
-        self.state.appearance.iced_theme()
+        self.state.theme.iced_theme()
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -74,6 +94,11 @@ impl PalworldApp {
                 self.state.init_phase = InitPhase::Failed(err);
                 Task::none()
             }
+            Message::BackdropReady(handle) => {
+                self.state.theme.has_cached_backdrop = handle.is_some();
+                self.state.backdrop = handle;
+                Task::none()
+            }
             Message::RetryInit => {
                 self.state.begin_retry();
                 let events = self.state.events.clone();
@@ -88,7 +113,7 @@ impl PalworldApp {
                 Task::none()
             }
             Message::ToggleAppearance => {
-                self.state.appearance = self.state.appearance.toggle();
+                self.state.theme.mode = self.state.theme.mode.toggle();
                 Task::none()
             }
             Message::EventReceived(event) => {
