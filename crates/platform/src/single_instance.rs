@@ -22,3 +22,23 @@ impl InstanceGuard {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_duplicate_instance_while_guard_is_held_and_releases_on_drop() {
+        let lock_id = format!("psm-test-lock-{}", std::process::id());
+        let first = InstanceGuard::try_acquire(&lock_id)
+            .expect("primary acquire should succeed")
+            .expect("primary should own lock");
+        let second =
+            InstanceGuard::try_acquire(&lock_id).expect("secondary acquire should not error");
+        assert!(second.is_none(), "duplicate launch must be rejected");
+        drop(first);
+        let third = InstanceGuard::try_acquire(&lock_id)
+            .expect("re-acquire after release should not error");
+        assert!(third.is_some(), "lock must be released after guard drops");
+    }
+}

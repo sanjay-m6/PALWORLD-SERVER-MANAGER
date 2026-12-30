@@ -39,12 +39,62 @@ impl Database {
     ///
     /// Returns an error without modifying or replacing the file if initialization fails.
     pub fn new(db_path: PathBuf) -> AppResult<Self> {
+        let db = Self::open_only(db_path)?;
+        db.run_migrations()?;
+        Ok(db)
+    }
+
+    /// Opens and configures `db_path` (WAL, busy timeout, synchronous, foreign keys)
+    /// without running schema migrations yet. Allows staged startup progress reporting.
+    ///
+    /// Never deletes, renames, or replaces an existing database file on failure.
+    pub fn open_only(db_path: PathBuf) -> AppResult<Self> {
         let conn = connection::open_and_configure(&db_path)?;
-        migrations::run_migrations(&conn)?;
         Ok(Self {
             path: db_path,
             conn: Mutex::new(conn),
         })
+    }
+
+    /// Opens a secondary connection to an already-migrated SQLite database under WAL mode
+    /// without repeating migration passes.
+    pub fn open_secondary(db_path: PathBuf) -> AppResult<Self> {
+        Self::open_only(db_path)
+    }
+
+    /// Runs idempotent schema creation and legacy v1.11.0 column/table migrations.
+    pub fn run_migrations(&self) -> AppResult<()> {
+        let conn = self.get_connection().map_err(AppError::Database)?;
+        migrations::run_migrations(&conn)
+    }
+
+    /// Returns true if the database contains existing user records or configured preferences
+    /// indicating a prior installation (even if zero servers are currently registered).
+    pub fn has_existing_user_data(&self) -> AppResult<bool> {
+        let conn = self.get_connection().map_err(AppError::Database)?;
+        for table in ["servers", "backups", "installed_mods", "scheduler_tasks"] {
+            let sql = format!("SELECT EXISTS(SELECT 1 FROM {table} LIMIT 1)");
+            let exists: i64 = conn
+                .query_row(&sql, [], |r| r.get(0))
+                .map_err(|e| AppError::Database(format!("Failed to inspect '{table}': {e}")))?;
+            if exists != 0 {
+                return Ok(true);
+            }
+        }
+        let configured: i64 = conn
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM settings
+                    WHERE (key = 'first_launch_completed' AND value = 'true')
+                       OR (key IN ('steamcmd_path','default_install_dir','discord_bot_token','discord_webhook_url','nexus_api_key','curseforge_api_key')
+                           AND TRIM(value) <> '')
+                    LIMIT 1
+                )",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| AppError::Database(format!("Failed to inspect settings metadata: {e}")))?;
+        Ok(configured != 0)
     }
 
     /// Returns the filesystem path of the opened database.

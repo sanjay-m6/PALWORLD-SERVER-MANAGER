@@ -1,18 +1,45 @@
-//! Iced subscriptions bridging window close requests and the bounded `EventBus`.
+//! Iced subscriptions bridging window close requests, keyboard dismiss during startup,
+//! demand-driven startup animations, and the bounded `EventBus`.
+
+use std::time::{Duration, Instant};
 
 use futures_util::Stream;
-use iced::{stream, window, Subscription};
+use iced::{keyboard, stream, window, Subscription};
 use psm_core::events::EventBus;
 use psm_core::AppEvent;
 
 use crate::message::Message;
 
-/// Returns active runtime subscriptions. Performs zero timer polling while idle.
-pub fn subscriptions(events: EventBus) -> Subscription<Message> {
-    Subscription::batch([
+/// Returns active runtime subscriptions. Performs zero timer polling once startup settles.
+pub fn subscriptions(
+    events: EventBus,
+    anim_sub: Subscription<Instant>,
+    startup_active: bool,
+    watch_keyboard_dismiss: bool,
+) -> Subscription<Message> {
+    let mut subs = vec![
         window::close_requests().map(Message::CloseRequested),
         Subscription::run_with(events, event_bus_stream).map(Message::EventReceived),
-    ])
+        anim_sub.map(Message::StartupAnimTick),
+    ];
+
+    if startup_active {
+        // Low-frequency (1 Hz) watchdog solely to reveal the "taking longer than usual" hint.
+        // Stopped immediately when initialization finishes, fails, or cancels.
+        subs.push(iced::time::every(Duration::from_secs(1)).map(Message::SlowCheckTick));
+    }
+
+    if watch_keyboard_dismiss {
+        subs.push(keyboard::listen().filter_map(|event| match event {
+            keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                ..
+            } => Some(Message::CancelStartup),
+            _ => None,
+        }));
+    }
+
+    Subscription::batch(subs)
 }
 
 fn event_bus_stream(events: &EventBus) -> impl Stream<Item = AppEvent> {

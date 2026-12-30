@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [features]
 ui-gallery = []
+startup-preview = []
 
 [dependencies]
 psm-core = { workspace = true }
@@ -31,3 +32,6 @@ chrono = { workspace = true }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -26,6 +26,14 @@ impl MotionDurations {
     pub const PAGE_TRANSITION_MS: u64 = 220;
     pub const PROGRESS_MS: u64 = 300;
     pub const SPLASH_TRANSITION_MS: u64 = 300;
+    pub const SPLASH_WINDOW_APPEAR_MS: u64 = 160;
+    pub const SPLASH_LOGO_APPEAR_MS: u64 = 240;
+    pub const SPLASH_TITLE_REVEAL_MS: u64 = 200;
+    pub const SPLASH_SUBTITLE_APPEAR_MS: u64 = 180;
+    pub const SPLASH_STATUS_TRANSITION_MS: u64 = 120;
+    pub const SPLASH_PROGRESS_INTERP_MS: u64 = 180;
+    pub const SPLASH_EXIT_MS: u64 = 160;
+    pub const MAIN_WINDOW_APPEAR_MS: u64 = 200;
     pub const CHART_TRANSITION_MS: u64 = 350;
 
     /// Applies reduced-motion collapse and gallery animation-speed multiplier.

@@ -24,25 +24,83 @@ pub fn redact_webhook_url(url: &str) -> String {
     "<redacted-url>".to_string()
 }
 
-/// Masks known secret key=value / bearer patterns inside free-form log lines.
+/// Masks known secret key=value / bearer / webhook patterns inside free-form log lines.
 pub fn redact_sensitive_text(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("discord.com/api/webhooks/") || lower.contains("discordapp.com/api/webhooks/")
-    {
-        return text
-            .split_whitespace()
-            .map(|token| {
-                let t = token.to_ascii_lowercase();
-                if t.contains("/api/webhooks/") {
-                    redact_webhook_url(token)
-                } else {
-                    token.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
+    let mut out = Vec::new();
+    let mut redact_next = false;
+
+    for token in text.split_whitespace() {
+        let lower = token.to_ascii_lowercase();
+
+        if redact_next {
+            out.push("<redacted>".to_string());
+            redact_next = false;
+            continue;
+        }
+
+        if lower.contains("discord.com/api/webhooks/")
+            || lower.contains("discordapp.com/api/webhooks/")
+        {
+            out.push(redact_webhook_url(token));
+            continue;
+        }
+
+        if lower == "bearer" {
+            out.push(token.to_string());
+            redact_next = true;
+            continue;
+        }
+
+        if let Some(masked) = redact_key_value_token(token) {
+            out.push(masked);
+        } else {
+            out.push(token.to_string());
+        }
     }
-    text.to_string()
+
+    out.join(" ")
+}
+
+fn redact_key_value_token(token: &str) -> Option<String> {
+    let sep_idx = token.find('=').or_else(|| token.find(':'))?;
+    let (key, rest) = token.split_at(sep_idx);
+    let sep = &rest[..1];
+    let val = &rest[1..];
+    if val.is_empty() {
+        return None;
+    }
+    let key_lower = key
+        .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+        .to_ascii_lowercase();
+    let sensitive = matches!(
+        key_lower.as_str(),
+        "password"
+            | "admin_password"
+            | "server_password"
+            | "rcon_password"
+            | "token"
+            | "bot_token"
+            | "discord_bot_token"
+            | "api_key"
+            | "nexus_api_key"
+            | "curseforge_api_key"
+            | "secret"
+            | "webhook_url"
+            | "discord_webhook_url"
+    );
+    if !sensitive {
+        return None;
+    }
+    let trailing = if val.ends_with(',') {
+        ","
+    } else if val.ends_with(';') {
+        ";"
+    } else if val.ends_with(')') {
+        ")"
+    } else {
+        ""
+    };
+    Some(format!("{key}{sep}<redacted>{trailing}"))
 }
 
 #[cfg(test)]
@@ -72,5 +130,15 @@ mod tests {
         let out = redact_sensitive_text(msg);
         assert!(out.contains("<redacted>"));
         assert!(!out.contains("secretXYZ"));
+    }
+
+    #[test]
+    fn redacts_bearer_and_secret_assignments() {
+        let msg = "Authorization: Bearer abc123def admin_password=hunter2 api_key:xyz987, db=/safe/palworld_manager.db";
+        let out = redact_sensitive_text(msg);
+        assert!(!out.contains("abc123def"));
+        assert!(!out.contains("hunter2"));
+        assert!(!out.contains("xyz987"));
+        assert!(out.contains("db=/safe/palworld_manager.db"));
     }
 }

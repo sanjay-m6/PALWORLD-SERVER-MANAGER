@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use psm_core::error::{AppError, AppResult};
@@ -330,6 +331,7 @@ pub struct ServiceHub {
     pub lifecycle: ServerLifecycleService,
     shutdown_tx: watch::Sender<bool>,
     shutdown_rx: watch::Receiver<bool>,
+    background_started: AtomicBool,
     safe_mode: bool,
 }
 
@@ -339,13 +341,26 @@ impl ServiceHub {
     /// Never renames, deletes, or replaces `palworld_manager.db` on failure.
     pub fn initialize(paths: AppPaths, events: EventBus, safe_mode: bool) -> AppResult<Arc<Self>> {
         paths.ensure_dirs()?;
+        let db = Database::new(paths.db_path())?;
+        Self::from_database(paths, events, db, safe_mode)
+    }
+
+    /// Constructs `ServiceHub` from an already-opened and migrated primary `Database`.
+    ///
+    /// Opens a lightweight secondary connection for `InstallationManager` without repeating
+    /// migrations, and avoids scanning all OS processes/disks during critical startup.
+    pub fn from_database(
+        paths: AppPaths,
+        events: EventBus,
+        db: Database,
+        safe_mode: bool,
+    ) -> AppResult<Arc<Self>> {
         let db_path = paths.db_path();
+        let installer_db = Database::open_secondary(db_path)?;
 
-        let db = Database::new(db_path.clone())?;
-        let installer_db = Database::new(db_path)?;
-
-        let mut sys = System::new_all();
-        sys.refresh_all();
+        let mut sys = System::new_with_specifics(sysinfo::RefreshKind::nothing());
+        sys.refresh_memory();
+        sys.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let ctx = ServiceContext::new(paths.clone(), events);
@@ -367,6 +382,7 @@ impl ServiceHub {
                 sys: Arc::new(Mutex::new(sys)),
                 shutdown_tx,
                 shutdown_rx,
+                background_started: AtomicBool::new(false),
                 safe_mode,
             }
         });
@@ -374,8 +390,25 @@ impl ServiceHub {
         Ok(hub)
     }
 
-    /// Runs startup orphan recovery and optionally launches background services when not in safe mode.
-    pub async fn start_background_services(self: &Arc<Self>) {
+    /// Returns whether deferred background services have already been started for this hub.
+    pub fn background_started(&self) -> bool {
+        self.background_started.load(Ordering::SeqCst)
+    }
+
+    /// Runs startup orphan recovery and launches background services at most once.
+    /// Respects graceful shutdown cancellation and safe-mode restrictions.
+    pub async fn start_deferred_services(self: &Arc<Self>) {
+        if *self.shutdown_rx.borrow() {
+            tracing::debug!("Skipping deferred services start because shutdown was requested");
+            return;
+        }
+        if self.background_started.swap(true, Ordering::SeqCst) {
+            tracing::debug!(
+                "Deferred background services already started; ignoring duplicate call"
+            );
+            return;
+        }
+
         // Recover stale server states using a blocking sysinfo check.
         let running_servers: Vec<(i64, String)> = {
             if let Ok(db) = self.db.lock() {
@@ -400,7 +433,7 @@ impl ServiceHub {
             }
         };
 
-        if !running_servers.is_empty() {
+        if !running_servers.is_empty() && !*self.shutdown_rx.borrow() {
             let sys_arc = self.sys.clone();
             let candidates = running_servers.clone();
             let os_pids: HashMap<i64, Option<u32>> = tokio::task::spawn_blocking(move || {
@@ -436,20 +469,26 @@ impl ServiceHub {
             .await
             .unwrap_or_default();
 
-            for (server_id, install_path) in running_servers {
-                if os_pids.get(&server_id).copied().flatten().is_some() {
-                    tracing::info!(server_id, "Restoring log watcher for running PalServer");
-                    self.log_watcher.start_watching(server_id, &install_path);
-                } else {
-                    tracing::warn!(
-                        server_id,
-                        "Resetting stale active server status to stopped (no matching OS process)"
-                    );
-                    if let Ok(db) = self.db.lock() {
-                        let _ = db.update_server_status(server_id, "stopped");
+            if !*self.shutdown_rx.borrow() {
+                for (server_id, install_path) in running_servers {
+                    if os_pids.get(&server_id).copied().flatten().is_some() {
+                        tracing::info!(server_id, "Restoring log watcher for running PalServer");
+                        self.log_watcher.start_watching(server_id, &install_path);
+                    } else {
+                        tracing::warn!(
+                            server_id,
+                            "Resetting stale active server status to stopped (no matching OS process)"
+                        );
+                        if let Ok(db) = self.db.lock() {
+                            let _ = db.update_server_status(server_id, "stopped");
+                        }
                     }
                 }
             }
+        }
+
+        if *self.shutdown_rx.borrow() {
+            return;
         }
 
         if self.safe_mode {
@@ -465,7 +504,7 @@ impl ServiceHub {
             .and_then(|db| db.get_setting("discord_bot_enabled").ok().flatten())
             .map(|v| v == "true")
             .unwrap_or(false);
-        if bot_enabled {
+        if bot_enabled && !*self.shutdown_rx.borrow() {
             let bot = self.discord_bot.clone();
             tokio::spawn(async move {
                 let _ = bot.start().await;
@@ -473,16 +512,28 @@ impl ServiceHub {
         }
 
         // Auto-start servers configured with auto_start=1.
-        let hub_clone = self.clone();
-        tokio::spawn(async move {
-            match crate::settings_service::auto_start_servers(&hub_clone).await {
-                Ok(count) if count > 0 => tracing::info!(count, "Auto-started server(s)"),
-                Ok(_) => {}
-                Err(e) => tracing::error!(error = %e, "Auto-start pass failed"),
-            }
-        });
+        if !*self.shutdown_rx.borrow() {
+            let hub_clone = self.clone();
+            tokio::spawn(async move {
+                if *hub_clone.shutdown_rx.borrow() {
+                    return;
+                }
+                match crate::settings_service::auto_start_servers(&hub_clone).await {
+                    Ok(count) if count > 0 => tracing::info!(count, "Auto-started server(s)"),
+                    Ok(_) => {}
+                    Err(e) => tracing::error!(error = %e, "Auto-start pass failed"),
+                }
+            });
+        }
 
-        self.scheduler.start();
+        if !*self.shutdown_rx.borrow() {
+            self.scheduler.start();
+        }
+    }
+
+    /// Backwards-compatible entry point delegating to `start_deferred_services`.
+    pub async fn start_background_services(self: &Arc<Self>) {
+        self.start_deferred_services().await;
     }
 
     /// Returns a shutdown watch receiver for background loops.

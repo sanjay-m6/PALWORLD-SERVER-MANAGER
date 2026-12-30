@@ -83,3 +83,26 @@ async fn hub_fails_loudly_without_replacing_corrupt_database() {
     assert!(res.is_err(), "corrupt DB must surface initialization error");
     assert_eq!(std::fs::read(paths.db_path()).expect("read back"), original);
 }
+
+#[tokio::test]
+async fn deferred_services_start_at_most_once_and_skip_after_shutdown() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::from_root(tmp.path().join("com.palworld.servermanager"));
+    let hub = ServiceHub::initialize(paths, EventBus::new(16), true).expect("hub init");
+    assert!(!hub.background_started());
+
+    hub.start_deferred_services().await;
+    assert!(hub.background_started());
+    // Repeating call must be a safe no-op.
+    hub.start_deferred_services().await;
+    assert!(hub.background_started());
+    hub.shutdown().await;
+
+    // A second hub already shut down must refuse to start deferred workers.
+    let tmp2 = tempfile::tempdir().expect("tempdir 2");
+    let paths2 = AppPaths::from_root(tmp2.path().join("com.palworld.servermanager"));
+    let hub2 = ServiceHub::initialize(paths2, EventBus::new(16), true).expect("hub2 init");
+    hub2.shutdown().await;
+    hub2.start_deferred_services().await;
+    assert!(!hub2.background_started());
+}

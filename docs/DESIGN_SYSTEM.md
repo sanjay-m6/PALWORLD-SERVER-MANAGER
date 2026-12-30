@@ -42,3 +42,13 @@ Optional dev screenshot capture (all 17 PNGs under `docs/screenshots/phase-02/`)
 ```bash
 cargo run -p psm-desktop --features ui-gallery -- --ui-gallery --capture-screenshots docs/screenshots/phase-02
 ```
+
+## Startup Splash Assets & Preview (Phase 3)
+- `psm_ui::assets::cached_splash_artwork()` prepares `assets/backgrounds/pal2.jpeg` once off the UI thread (`crop_x = 0.25`, `crop_y = 0.19`, directional `#090E17` scrim, cached in `OnceLock<Option<Handle>>`).
+- `psm_theme::MotionDurations` adds exact splash timings (`SPLASH_WINDOW_APPEAR_MS`, `SPLASH_LOGO_APPEAR_MS`, `SPLASH_TITLE_REVEAL_MS`, `SPLASH_SUBTITLE_APPEAR_MS`, `SPLASH_STATUS_TRANSITION_MS`, `SPLASH_PROGRESS_INTERP_MS`, `SPLASH_EXIT_MS`, `MAIN_WINDOW_APPEAR_MS`).
+- Isolated startup preview (never accesses SQLite or backend services):
+
+```bash
+cargo run -p psm-desktop --features startup-preview -- --startup-preview
+cargo run -p psm-desktop --features startup-preview -- --startup-preview --capture-screenshots docs/screenshots/phase-03
+```

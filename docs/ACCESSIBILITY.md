@@ -11,3 +11,10 @@
 ## Known Unsupported Gap (Documented Honestly)
 - **Native Screen Reader / AccessKit Tree:** Iced `0.14.0` in this workspace has **no** `accesskit` dependency or OS accessibility-tree integration. Windows Narrator / Linux Orca cannot inspect custom Iced widgets yet. Full screen-reader compliance is **not** claimed and should be revisited when Iced exposes AccessKit support.
 - **Global Keyboard Shortcuts / Tab Trap Wiring:** Full live modal Escape/Tab-trap interception across all production views will be wired inside the Phase 4 application shell and Phase 18 accessibility pass.
+
+## Implemented in Phase 3 (Startup & Recovery)
+- **Keyboard Cancel:** Pressing `Escape` during splash initialization or startup recovery triggers safe startup cancellation and shutdown.
+- **Large Text & Localization Adaptation:** Splash height expands cleanly across `text_scale` `0.85..=1.35`, stacking the version label beneath status copy when `text_scale >= 1.18` or long localized copy appears on compact (`520×300`) layouts. Verified visually with `13-startup-large-text.png` (German at `1.35×` scale).
+- **High-Contrast / Reduced Motion / Reduced Transparency:** Verified in `07-startup-opaque-fallback.png`, `08-startup-high-contrast.png`, and `09-startup-reduced-motion.png` (static progress indicator under reduced motion, artwork suppressed in safe mode/HC/reduced transparency, `borders::EMPHASIS` high-contrast framing).
+- **Non-Color Progress & Error Clarity:** Progress stages always pair textual copy with the 3px bar; recovery panels pair `Icon::AlertTriangle`, clear copy, and labeled action buttons.
+- **Known Gap Remains:** Iced `0.14.0` still provides no AccessKit screen-reader tree exposure; full screen-reader support is **not** claimed.

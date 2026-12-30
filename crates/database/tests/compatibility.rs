@@ -417,3 +417,20 @@ fn compat_12_interrupted_partial_migration_and_wal_safe_backup() {
     let restored = Database::new(snap).unwrap();
     assert_eq!(restored.get_all_servers().unwrap()[0].name, "Snapshot Me");
 }
+
+#[test]
+fn staged_open_secondary_and_existing_user_data_detection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("staged.db");
+    let db = Database::open_only(path.clone()).expect("open_only");
+    db.run_migrations().expect("run_migrations");
+    assert!(!db.has_existing_user_data().expect("fresh check"));
+
+    let secondary = Database::open_secondary(path).expect("open_secondary");
+    assert!(!secondary.has_existing_user_data().expect("secondary check"));
+
+    db.set_setting("first_launch_completed", "true").unwrap();
+    assert!(db
+        .has_existing_user_data()
+        .expect("marker indicates existing installation"));
+}

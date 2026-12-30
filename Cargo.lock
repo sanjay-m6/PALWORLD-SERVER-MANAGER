@@ -4096,6 +4096,7 @@ dependencies = [
  "psm-services",
  "psm-theme",
  "psm-ui",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

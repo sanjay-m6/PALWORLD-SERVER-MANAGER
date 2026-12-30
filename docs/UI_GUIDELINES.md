@@ -13,4 +13,5 @@ All permanent rules are mirrored in `AGENTS.md` (`UI RULE 01`–`UI RULE 25`).
 5. **Local Assets Only:** Zero runtime CDNs, remote fonts, or emoji navigation icons. Use bundled `Inter`, `JetBrains Mono`, and `psm_ui::Icon`.
 6. **Demand-Driven Motion:** Do not add a permanent 60/120 FPS tick subscription. Only request frames via `AnimationRegistry::tick_subscription()` while at least one transition is active, and honor `MotionPreference::Reduced`.
 7. **Restrained Glass & Hierarchy:** Keep shadows subtle, limit pill shapes to status badges/toggles/segmented controls, avoid deeply nested identical cards, and preserve legible contrast on every composited surface (opaque fallback in safe mode, opaque themes, high contrast, and reduced transparency).
-8. **Gallery Isolation:** Demonstration fixtures live strictly inside `apps/desktop/src/gallery/` behind `--features ui-gallery` and tests.
+8. **Gallery & Preview Isolation:** Demonstration fixtures live strictly inside `apps/desktop/src/gallery/` (`--features ui-gallery`), `apps/desktop/src/startup/preview.rs` (`--features startup-preview`), and tests.
+9. **Startup Integrity:** Follow `STARTUP RULE 01`–`STARTUP RULE 15` in `AGENTS.md`: zero artificial production startup delays, honest progress, non-destructive recovery, and zero post-handoff animation loops.

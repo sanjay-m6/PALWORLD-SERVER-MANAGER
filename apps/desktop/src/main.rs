@@ -6,6 +6,7 @@ mod bootstrap;
 mod gallery;
 mod message;
 mod navigation;
+mod startup;
 mod state;
 mod subscriptions;
 mod views;
@@ -14,20 +15,22 @@ mod windows;
 use std::fs::{self, OpenOptions};
 use std::panic;
 use std::sync::Mutex;
+use std::time::Instant;
 
-use iced::{window, Size};
+use iced::window;
 use psm_platform::{ui_alerts::show_fatal_error, AppPaths, InstanceGuard, APP_IDENTIFIER};
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/icon.png");
 
 fn main() -> iced::Result {
+    let process_start = Instant::now();
     let args: Vec<String> = std::env::args().collect();
-    let safe_mode = args.iter().any(|a| a == "--safe-mode");
+    let options = startup::LaunchOptions::from_args(&args);
 
     // Initialize structured tracing to stderr and <app_data_dir>/logs/psm.log when available.
     init_logging();
 
-    // Install panic hook with Windows GUI alert fallback (effective even with panic = "abort").
+    // Install panic hook with native GUI alert fallback (effective even with panic = "abort").
     panic::set_hook(Box::new(|info| {
         let msg = info
             .payload()
@@ -44,16 +47,6 @@ fn main() -> iced::Result {
         show_fatal_error("Critical Error — Palworld Server Manager", &body);
     }));
 
-    let window_settings = window::Settings {
-        size: Size::new(1400.0, 900.0),
-        min_size: Some(Size::new(1024.0, 640.0)),
-        position: window::Position::Centered,
-        decorations: true,
-        exit_on_close_request: false,
-        icon: load_window_icon(),
-        ..window::Settings::default()
-    };
-
     #[cfg(feature = "ui-gallery")]
     if args.iter().any(|a| a == "--ui-gallery") {
         let capture_dir = args
@@ -65,16 +58,29 @@ fn main() -> iced::Result {
             ?capture_dir,
             "Launching isolated Phase 2 UI component gallery"
         );
-        return gallery::run(window_settings, capture_dir);
+        let main_settings = startup::transition::main_window_settings(load_window_icon());
+        return gallery::run(main_settings, capture_dir);
+    }
+
+    #[cfg(feature = "startup-preview")]
+    if args.iter().any(|a| a == "--startup-preview") {
+        let preview_opts = startup::preview::PreviewOptions::from_args(&args);
+        tracing::info!(
+            ?preview_opts,
+            "Launching isolated Phase 3 startup splash preview"
+        );
+        return startup::preview::run(preview_opts, load_window_icon());
     }
 
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
-        safe_mode,
+        safe_mode = options.safe_mode,
+        compact_splash = options.compact_splash,
         "Starting Palworld Server Manager (native Rust + Iced/WGPU)"
     );
 
     // Prevent duplicate active manager instances from running duplicate schedulers/auto-starts.
+    let guard_started = Instant::now();
     let _instance_guard = match InstanceGuard::try_acquire(APP_IDENTIFIER) {
         Ok(Some(guard)) => Some(guard),
         Ok(None) => {
@@ -86,8 +92,18 @@ fn main() -> iced::Result {
             None
         }
     };
+    let single_instance_elapsed = guard_started.elapsed();
 
-    app::run(safe_mode, window_settings)
+    let splash_size = startup::transition::splash_window_size(None, 1.0, options.compact_splash);
+    let splash_settings =
+        startup::transition::splash_window_settings(load_window_icon(), splash_size, false);
+
+    app::run(
+        options,
+        splash_settings,
+        process_start,
+        single_instance_elapsed,
+    )
 }
 
 fn init_logging() {
@@ -128,5 +144,17 @@ fn load_window_icon() -> Option<window::Icon> {
 }
 
 pub(crate) fn main_logo_handle() -> iced::widget::image::Handle {
-    iced::widget::image::Handle::from_bytes(APP_ICON_PNG)
+    static LOGO_HANDLE: std::sync::OnceLock<iced::widget::image::Handle> =
+        std::sync::OnceLock::new();
+    LOGO_HANDLE
+        .get_or_init(|| {
+            if let Ok(decoded) = image::load_from_memory(APP_ICON_PNG) {
+                let rgba = decoded.into_rgba8();
+                let (w, h) = rgba.dimensions();
+                iced::widget::image::Handle::from_rgba(w, h, rgba.into_raw())
+            } else {
+                iced::widget::image::Handle::from_bytes(APP_ICON_PNG)
+            }
+        })
+        .clone()
 }

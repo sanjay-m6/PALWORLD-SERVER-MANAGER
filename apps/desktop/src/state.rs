@@ -12,6 +12,7 @@ use psm_services::ServiceHub;
 use psm_theme::{AppearanceMode, ThemeConfig};
 
 use crate::navigation::Route;
+use crate::startup::LaunchContext;
 use crate::windows::WindowRegistry;
 
 const MAX_RECENT_EVENTS: usize = 50;
@@ -35,6 +36,7 @@ pub struct DatabaseStatus {
 pub struct AppState {
     pub app_version: &'static str,
     pub safe_mode: bool,
+    pub launch_context: LaunchContext,
     pub init_phase: InitPhase,
     pub db_status: DatabaseStatus,
     pub servers: Vec<Server>,
@@ -53,6 +55,11 @@ impl AppState {
         Self {
             app_version: env!("CARGO_PKG_VERSION"),
             safe_mode,
+            launch_context: if safe_mode {
+                LaunchContext::SafeMode
+            } else {
+                LaunchContext::FirstLaunch
+            },
             init_phase: InitPhase::Initializing,
             db_status: DatabaseStatus::default(),
             servers: Vec::new(),

@@ -18,6 +18,9 @@ pub const DEBUG_MODE: &str = "debug_mode";
 pub const AUTO_UPDATE: &str = "auto_update";
 pub const SUPPRESS_DONATION_ALERT: &str = "suppress_donation_alert";
 pub const LAST_DONATION_ALERT_TIME: &str = "last_donation_alert_time";
+/// Tracks whether the application has completed its first-launch initialization.
+/// Distinguishes a brand-new installation from an existing installation with zero servers.
+pub const FIRST_LAUNCH_COMPLETED: &str = "first_launch_completed";
 
 /// Per-server key replacing legacy `rcon_autoconnect_${serverId}` in `localStorage`.
 pub fn rcon_autoconnect_key(server_id: i64) -> String {

@@ -83,3 +83,21 @@ cargo build --release -p psm-desktop
 - **UI RULE 23:** Respect reduced-motion preferences.
 - **UI RULE 24:** Support high-DPI rendering and responsive layouts.
 - **UI RULE 25:** Every new reusable component must have documented usage and meaningful verification.
+
+## Permanent Startup Rules (Phase 3)
+
+- **STARTUP RULE 01:** Never add artificial production startup delays.
+- **STARTUP RULE 02:** Startup indicators must represent real application progress.
+- **STARTUP RULE 03:** Never show a fabricated percentage.
+- **STARTUP RULE 04:** Never open the production database from a development preview.
+- **STARTUP RULE 05:** Never recreate the service hub during visual window transitions.
+- **STARTUP RULE 06:** Never create duplicate scheduler or monitoring workers.
+- **STARTUP RULE 07:** Never initialize optional network integrations on the critical startup path without a documented requirement.
+- **STARTUP RULE 08:** Never discard user data during startup recovery.
+- **STARTUP RULE 09:** Never replace a corrupted database automatically.
+- **STARTUP RULE 10:** Every initialization attempt must have safe cleanup behavior.
+- **STARTUP RULE 11:** Splash animations must cease after handoff.
+- **STARTUP RULE 12:** The main window must remain responsive during deferred work.
+- **STARTUP RULE 13:** Safe mode must preserve existing production settings.
+- **STARTUP RULE 14:** Development preview behavior must remain isolated from normal production launch.
+- **STARTUP RULE 15:** Every subsequent phase must preserve verified startup behavior.
