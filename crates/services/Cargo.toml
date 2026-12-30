@@ -1,0 +1,52 @@
+[package]
+name = "psm-services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+psm-core = { workspace = true }
+psm-database = { workspace = true }
+psm-platform = { workspace = true }
+rusqlite = { workspace = true }
+
+tokio = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+tracing = { workspace = true }
+
+ini = { workspace = true }
+sysinfo = { workspace = true }
+regex = { workspace = true }
+chrono = { workspace = true }
+reqwest = { workspace = true }
+zip = { workspace = true }
+tar = { workspace = true }
+flate2 = { workspace = true }
+bytes = { workspace = true }
+cron = { workspace = true }
+walkdir = { workspace = true }
+notify = { workspace = true }
+uuid = { workspace = true }
+base64 = { workspace = true }
+local-ip-address = { workspace = true }
+lazy_static = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+urlencoding = { workspace = true }
+serenity = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[target.'cfg(not(windows))'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,30 @@
+[package]
+name = "psm-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "palworld-server-manager"
+path = "src/main.rs"
+
+[dependencies]
+psm-core = { workspace = true }
+psm-database = { workspace = true }
+psm-platform = { workspace = true }
+psm-services = { workspace = true }
+psm-theme = { workspace = true }
+psm-ui = { workspace = true }
+
+iced = { workspace = true }
+tokio = { workspace = true }
+futures-util = { workspace = true }
+image = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+chrono = { workspace = true }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = { workspace = true }

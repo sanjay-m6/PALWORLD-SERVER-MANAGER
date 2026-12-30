@@ -1,113 +1,22 @@
-name: "Release & Publish Updater"
+name: "Legacy Release Workflow (Paused for Native Rust 2.0)"
 
-# ─── Triggers ─────────────────────────────────────────────────────────────────
-# 1. Manual dispatch from GitHub Actions UI (for on-demand releases)
-# 2. Automatic trigger when a version tag like v1.2.3 is pushed
+# Automatic push-to-main Tauri publishing is paused while the native Rust
+# (Iced + WGPU) rework progresses toward full feature parity (Phase 19).
+# Historical v1.11.0 Tauri release & signing configuration remain preserved in
+# Git tag `v1.11.0` (commit 800c7fe08f7c0879046884940c83729db96ba2cc) and
+# `crates/platform/src/updater.rs`.
+#
+# Do NOT publish an incomplete native build as a production replacement release.
+
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    tags:
-      - "v*"
 
-# ─── Jobs ─────────────────────────────────────────────────────────────────────
 jobs:
-  release:
-    permissions:
-      contents: write                       # Required to create GitHub Releases
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: "windows-latest"      # Windows NSIS/MSI build
-
-    runs-on: ${{ matrix.platform }}
-
+  notice:
+    runs-on: ubuntu-latest
     steps:
-      # ── 1. Checkout ─────────────────────────────────────────────────────────
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # ── 2. Node.js ─────────────────────────────────────────────────────────
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: "npm"
-
-      # ── 3. Rust Toolchain ──────────────────────────────────────────────────
-      - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      # ── 4. Rust Dependency Cache ───────────────────────────────────────────
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "./src-tauri -> target"
-
-      # ── 5. Frontend Dependencies ───────────────────────────────────────────
-      - name: Install frontend dependencies
-        run: npm install
-
-      # ── 6. Clean Private Key and Password ────────────────────────────────
-      - name: Clean Private Key and Password
-        shell: bash
-        env:
-          RAW_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          RAW_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Release pipeline paused notice
         run: |
-          CLEAN_KEY=$(echo -n "$RAW_KEY" | tr -d '\n\r')
-          echo "::add-mask::$CLEAN_KEY"
-          echo "CLEAN_PRIVATE_KEY=$CLEAN_KEY" >> $GITHUB_ENV
-          
-          CLEAN_PASSWORD=$(echo -n "$RAW_PASSWORD" | tr -d '\n\r')
-          echo "::add-mask::$CLEAN_PASSWORD"
-          echo "CLEAN_PRIVATE_KEY_PASSWORD=$CLEAN_PASSWORD" >> $GITHUB_ENV
-
-      # ── 7. Build Tauri App + Updater Artifacts ─────────────────────────────
-      # This step:
-      #   - Compiles the Rust backend
-      #   - Bundles the frontend
-      #   - Produces NSIS installer (.exe) and updater bundle (.nsis.zip)
-      #   - Signs the updater bundle with TAURI_SIGNING_PRIVATE_KEY
-      #   - Generates latest.json updater manifest
-      #   - Creates a draft GitHub Release with all artifacts attached
-      - name: Build and publish Tauri release
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ env.CLEAN_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.CLEAN_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: v__VERSION__
-          releaseName: "Palworld Server Manager v__VERSION__"
-          releaseBody: |
-            ## 🎮 Palworld Server Manager v__VERSION__
-
-            ### 🚀 Modernized UI & UX Aesthetics
-            - **Cyber-Dark & Glassmorphism 2.0**: Complete frontend aesthetic overhaul with deep obsidian slate palette, glowing cyber-cyan & emerald accents, refined borders, and specular lighting.
-            - **Multi-Server Command Hub**: Re-engineered the dashboard action bar into a sleek cyber dock with live status indicators, "Start All", "Stop All", and "Configure Firewall" controls.
-            - **Redesigned Stat Metric Cards**: Rebalanced card hierarchy with top-right glowing icon badges and bottom monospace values with contextual status pill chips.
-            - **Live Performance Area Charts**: Smooth SVG bezier curves with multi-stop glowing gradient fills, live metric indicators, and monospace Min/Avg/Max stats footer.
-            - **Modern Server Node Cards**: Redesigned server cards with live pulsing status beacons, metadata chips (Ports, Max Players, Lifecycle State, Real Uptime), slim resource progress meters, and dedicated power/management action docks.
-            - **Polished Sidebar & TitleBar**: Added floating navigation glass pills with glowing cyan active states, clean server item list with options dropdowns, and integrated window controls.
-
-            ### ⚡ RCON Synchronization & Connection Stability
-            - **Initial RCON Command Reliability**: Fixed `Failed to read RCON response size (os error 10053)` on initial commands by automatically draining trailing auth response packets from the socket buffer.
-            - **Automatic Transparent Reconnect & Retry**: Added proactive auto-reconnect and command retry upon encountering stale/dead RCON sockets (`early eof`, idle server timeouts).
-
-            ### 🛠️ Server Lifecycle & Clean Shutdown Fixes
-            - **Clean Shutdown & Save Preservation**: Resolved unclean shutdowns and save rollbacks during STOP/RESTART by adding a 3s flush buffer post-save and increasing graceful shutdown polling to 40 seconds.
-            - **Restart Flow Reliability**: Fixed RESTART sequence to keep server status in transitioning state, suppressed duplicate Discord "Server Stopped" notifications, and reliably brought the server process back online.
-            - **Self-Healing Timeout Guard**: Increased watchdog threshold from 30s to 60s and ignored valid transitioning states (`stopping`, `restarting`, `updating`, `starting`) to prevent premature crash detection.
-
-            ---
-            _Developed by Sanjay._
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: true
-          generateReleaseNotes: true
+          echo "Palworld Server Manager 2.0 is in native Rust migration (Phase 1)."
+          echo "Use .github/workflows/ci.yml for native verification."
+          echo "Packaging and signed updater publishing are scheduled for Phase 19."

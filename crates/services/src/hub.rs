@@ -1,0 +1,525 @@
+//! Native `ServiceHub` replacing Tauri's `AppHandle` + `State<AppState>` + `RconState`.
+//!
+//! Uses `Arc::new_cyclic` + `Weak<ServiceHub>` so services can collaborate without
+//! reference cycles or global singletons. Closing the manager shuts down manager
+//! background tasks gracefully while leaving managed Palworld server processes alive.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+use psm_core::error::{AppError, AppResult};
+use psm_core::events::{AppEvent, EventBus, NotificationLevel};
+use psm_core::models::{
+    InstallProgressPayload, InstallState, LogLine, ServerStatus, SystemInfo, UpdateDetectedPayload,
+};
+use psm_database::Database;
+use psm_platform::AppPaths;
+use sysinfo::System;
+use tokio::sync::watch;
+
+use crate::discord_bot::DiscordBotService;
+use crate::installation_manager::InstallationManager;
+use crate::log_watcher::LogWatcherService;
+use crate::process_manager::ProcessManager;
+use crate::rcon::RconService;
+use crate::scheduler::SchedulerService;
+use crate::server_lifecycle::ServerLifecycleService;
+use crate::steamcmd::SteamCmdService;
+use crate::update_manager::UpdateManager;
+
+/// Lightweight, cloneable context handle passed to services in place of `tauri::AppHandle`.
+#[derive(Clone)]
+pub struct ServiceContext {
+    paths: AppPaths,
+    events: EventBus,
+    hub: Arc<OnceLock<Weak<ServiceHub>>>,
+}
+
+impl ServiceContext {
+    pub fn new(paths: AppPaths, events: EventBus) -> Self {
+        Self {
+            paths,
+            events,
+            hub: Arc::new(OnceLock::new()),
+        }
+    }
+
+    pub(crate) fn bind(&self, weak: Weak<ServiceHub>) {
+        let _ = self.hub.set(weak);
+    }
+
+    pub fn paths(&self) -> &AppPaths {
+        &self.paths
+    }
+
+    pub fn app_data_dir(&self) -> PathBuf {
+        self.paths.data_dir().to_path_buf()
+    }
+
+    pub fn events(&self) -> &EventBus {
+        &self.events
+    }
+
+    pub fn hub(&self) -> Option<Arc<ServiceHub>> {
+        self.hub.get().and_then(Weak::upgrade)
+    }
+
+    pub fn require_hub(&self) -> AppResult<Arc<ServiceHub>> {
+        self.hub()
+            .ok_or_else(|| AppError::Initialization("ServiceHub is no longer active".to_string()))
+    }
+
+    /// Emits a typed domain event on the shared bounded event bus.
+    pub fn emit(&self, event: AppEvent) {
+        self.events.emit(event);
+    }
+
+    /// Converts legacy event names/payloads from extracted services into typed `AppEvent`s.
+    pub fn emit_legacy<T: serde::Serialize>(&self, event_name: &str, payload: T) {
+        let Ok(value) = serde_json::to_value(&payload) else {
+            tracing::warn!(event_name, "Failed to serialize event payload");
+            return;
+        };
+
+        let event = match event_name {
+            "server-lifecycle" => parse_server_lifecycle(&value),
+            "server-crash-loop" => value
+                .as_i64()
+                .map(|server_id| AppEvent::ServerCrashLoop { server_id }),
+            "server-log" => parse_server_log(&value),
+            "install-tick" => serde_json::from_value::<InstallState>(value)
+                .ok()
+                .map(AppEvent::InstallationProgress),
+            "install-progress" => {
+                let status = value
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let progress = value
+                    .get("progress")
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as f32);
+                let bytes_downloaded = value
+                    .get("bytesDownloaded")
+                    .or_else(|| value.get("bytes_downloaded"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let bytes_total = value
+                    .get("bytesTotal")
+                    .or_else(|| value.get("bytes_total"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                Some(AppEvent::ServerUpdateProgress(InstallProgressPayload {
+                    progress,
+                    status,
+                    bytes_downloaded,
+                    bytes_total,
+                }))
+            }
+            "install-log" => {
+                let server_id = value
+                    .get("serverId")
+                    .or_else(|| value.get("server_id"))
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                let line = value
+                    .get("line")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                Some(AppEvent::InstallationLog { server_id, line })
+            }
+            "restore-progress" => {
+                let server_id = value.get("server_id").and_then(|v| v.as_i64()).unwrap_or(0);
+                let stage = value
+                    .get("stage")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                Some(AppEvent::BackupRestoreProgress { server_id, stage })
+            }
+            "rcon-status" => {
+                let server_id = value.get("server_id").and_then(|v| v.as_i64()).unwrap_or(0);
+                let connected = value
+                    .get("connected")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                Some(AppEvent::RconStatusChanged {
+                    server_id,
+                    connected,
+                })
+            }
+            "server-update-available" => {
+                let server_id = value
+                    .get("serverId")
+                    .or_else(|| value.get("server_id"))
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                let server_name = value
+                    .get("serverName")
+                    .or_else(|| value.get("server_name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let current_version = value
+                    .get("currentVersion")
+                    .or_else(|| value.get("current_version"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let latest_version = value
+                    .get("latestVersion")
+                    .or_else(|| value.get("latest_version"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let release_time = value
+                    .get("releaseTime")
+                    .or_else(|| value.get("release_time"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                Some(AppEvent::ServerUpdateAvailable(UpdateDetectedPayload {
+                    server_id,
+                    server_name,
+                    current_version,
+                    latest_version,
+                    release_time,
+                }))
+            }
+            "desktop-notification" => Some(AppEvent::Notification {
+                level: NotificationLevel::Info,
+                title: value
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Palworld Server Manager")
+                    .to_string(),
+                message: value
+                    .get("body")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                desktop: true,
+            }),
+            "in-app-notification" => {
+                let level = match value.get("type").and_then(|v| v.as_str()).unwrap_or("info") {
+                    "success" => NotificationLevel::Success,
+                    "warning" => NotificationLevel::Warning,
+                    "error" => NotificationLevel::Error,
+                    _ => NotificationLevel::Info,
+                };
+                Some(AppEvent::Notification {
+                    level,
+                    title: "Palworld Server Manager".to_string(),
+                    message: value
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    desktop: false,
+                })
+            }
+            "discord-bot-status-changed" => Some(AppEvent::DiscordStatusChanged {
+                status: value.as_str().unwrap_or("offline").to_string(),
+            }),
+            _ => {
+                tracing::debug!(event_name, "Ignoring unmapped legacy event name");
+                None
+            }
+        };
+
+        if let Some(ev) = event {
+            self.events.emit(ev);
+        }
+    }
+}
+
+fn parse_server_lifecycle(value: &serde_json::Value) -> Option<AppEvent> {
+    let server_id = value.get("server_id")?.as_i64()?;
+    let event = value.get("event").and_then(|v| v.as_str())?;
+    let timestamp = value
+        .get("timestamp")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let reason = value
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let exit_code = value
+        .get("exit_code")
+        .and_then(|v| v.as_i64())
+        .map(|v| v as i32);
+    let uptime_seconds = value.get("uptime_seconds").and_then(|v| v.as_u64());
+
+    match event {
+        "started" => Some(AppEvent::ServerStarted {
+            server_id,
+            timestamp,
+        }),
+        "stopped" => Some(AppEvent::ServerStopped {
+            server_id,
+            reason,
+            exit_code,
+            uptime_seconds,
+            timestamp,
+        }),
+        "crashed" => Some(AppEvent::ServerCrashed {
+            server_id,
+            reason,
+            exit_code,
+            timestamp,
+        }),
+        _ => Some(AppEvent::ServerStatusChanged {
+            server_id,
+            status: match event {
+                "starting" => ServerStatus::Starting,
+                "stopping" => ServerStatus::Stopping,
+                "restarting" => ServerStatus::Restarting,
+                "updating" => ServerStatus::Updating,
+                "online" => ServerStatus::Online,
+                _ => ServerStatus::Stopped,
+            },
+        }),
+    }
+}
+
+fn parse_server_log(value: &serde_json::Value) -> Option<AppEvent> {
+    let server_id = value.get("server_id")?.as_i64()?;
+    let timestamp = value
+        .get("timestamp")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let level = value
+        .get("level")
+        .and_then(|v| v.as_str())
+        .unwrap_or("info")
+        .to_string();
+    let message = value
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Some(AppEvent::LogReceived {
+        server_id,
+        line: LogLine {
+            timestamp,
+            level,
+            message,
+            source: None,
+        },
+    })
+}
+
+/// Centralized owner of all native backend services.
+pub struct ServiceHub {
+    pub ctx: ServiceContext,
+    pub db: Arc<Mutex<Database>>,
+    pub sys: Arc<Mutex<System>>,
+    pub process_manager: ProcessManager,
+    pub log_watcher: LogWatcherService,
+    pub scheduler: Arc<SchedulerService>,
+    pub steamcmd: SteamCmdService,
+    pub rcon: Arc<RconService>,
+    pub installation_manager: Arc<InstallationManager>,
+    pub update_manager: Arc<UpdateManager>,
+    pub discord_bot: Arc<DiscordBotService>,
+    pub lifecycle: ServerLifecycleService,
+    shutdown_tx: watch::Sender<bool>,
+    shutdown_rx: watch::Receiver<bool>,
+    safe_mode: bool,
+}
+
+impl ServiceHub {
+    /// Initializes the database, constructs all services, and binds `Weak<ServiceHub>` handles.
+    ///
+    /// Never renames, deletes, or replaces `palworld_manager.db` on failure.
+    pub fn initialize(paths: AppPaths, events: EventBus, safe_mode: bool) -> AppResult<Arc<Self>> {
+        paths.ensure_dirs()?;
+        let db_path = paths.db_path();
+
+        let db = Database::new(db_path.clone())?;
+        let installer_db = Database::new(db_path)?;
+
+        let mut sys = System::new_all();
+        sys.refresh_all();
+
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let ctx = ServiceContext::new(paths.clone(), events);
+
+        let hub = Arc::new_cyclic(|weak| {
+            ctx.bind(weak.clone());
+            Self {
+                process_manager: ProcessManager::new(ctx.clone()),
+                log_watcher: LogWatcherService::new(ctx.clone()),
+                scheduler: Arc::new(SchedulerService::new(ctx.clone(), shutdown_rx.clone())),
+                steamcmd: SteamCmdService::new(paths.data_dir().to_path_buf()),
+                rcon: Arc::new(RconService::new()),
+                installation_manager: Arc::new(InstallationManager::new(installer_db)),
+                update_manager: Arc::new(UpdateManager::new(ctx.clone())),
+                discord_bot: Arc::new(DiscordBotService::new(ctx.clone())),
+                lifecycle: ServerLifecycleService::new(),
+                ctx,
+                db: Arc::new(Mutex::new(db)),
+                sys: Arc::new(Mutex::new(sys)),
+                shutdown_tx,
+                shutdown_rx,
+                safe_mode,
+            }
+        });
+
+        Ok(hub)
+    }
+
+    /// Runs startup orphan recovery and optionally launches background services when not in safe mode.
+    pub async fn start_background_services(self: &Arc<Self>) {
+        // Recover stale server states using a blocking sysinfo check.
+        let running_servers: Vec<(i64, String)> = {
+            if let Ok(db) = self.db.lock() {
+                db.get_all_servers()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|s| {
+                        matches!(
+                            s.status,
+                            ServerStatus::Running
+                                | ServerStatus::Starting
+                                | ServerStatus::Online
+                                | ServerStatus::Restarting
+                                | ServerStatus::Updating
+                                | ServerStatus::Stopping
+                        )
+                    })
+                    .map(|s| (s.id, s.install_path.to_string_lossy().to_string()))
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        };
+
+        if !running_servers.is_empty() {
+            let sys_arc = self.sys.clone();
+            let candidates = running_servers.clone();
+            let os_pids: HashMap<i64, Option<u32>> = tokio::task::spawn_blocking(move || {
+                let Ok(mut sys) = sys_arc.lock() else {
+                    return HashMap::new();
+                };
+                sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+                candidates
+                    .into_iter()
+                    .map(|(id, install_path)| {
+                        let install_path_lower = install_path.to_lowercase();
+                        let os_pid = sys.processes().values().find_map(|p| {
+                            let exe_path = p
+                                .exe()
+                                .map(|path| path.to_string_lossy().to_lowercase())
+                                .unwrap_or_default();
+                            let name = p.name().to_string_lossy().to_lowercase();
+                            if (name.contains("palserver") || exe_path.contains("palserver"))
+                                && crate::server_lifecycle::process_belongs_to_install_path(
+                                    &exe_path,
+                                    &install_path_lower,
+                                )
+                            {
+                                Some(p.pid().as_u32())
+                            } else {
+                                None
+                            }
+                        });
+                        (id, os_pid)
+                    })
+                    .collect()
+            })
+            .await
+            .unwrap_or_default();
+
+            for (server_id, install_path) in running_servers {
+                if os_pids.get(&server_id).copied().flatten().is_some() {
+                    tracing::info!(server_id, "Restoring log watcher for running PalServer");
+                    self.log_watcher.start_watching(server_id, &install_path);
+                } else {
+                    tracing::warn!(
+                        server_id,
+                        "Resetting stale active server status to stopped (no matching OS process)"
+                    );
+                    if let Ok(db) = self.db.lock() {
+                        let _ = db.update_server_status(server_id, "stopped");
+                    }
+                }
+            }
+        }
+
+        if self.safe_mode {
+            tracing::warn!("Safe mode enabled: skipping scheduler, Discord bot, and auto-start");
+            return;
+        }
+
+        // Start Discord bot if explicitly enabled in settings.
+        let bot_enabled = self
+            .db
+            .lock()
+            .ok()
+            .and_then(|db| db.get_setting("discord_bot_enabled").ok().flatten())
+            .map(|v| v == "true")
+            .unwrap_or(false);
+        if bot_enabled {
+            let bot = self.discord_bot.clone();
+            tokio::spawn(async move {
+                let _ = bot.start().await;
+            });
+        }
+
+        // Auto-start servers configured with auto_start=1.
+        let hub_clone = self.clone();
+        tokio::spawn(async move {
+            match crate::settings_service::auto_start_servers(&hub_clone).await {
+                Ok(count) if count > 0 => tracing::info!(count, "Auto-started server(s)"),
+                Ok(_) => {}
+                Err(e) => tracing::error!(error = %e, "Auto-start pass failed"),
+            }
+        });
+
+        self.scheduler.start();
+    }
+
+    /// Returns a shutdown watch receiver for background loops.
+    pub fn shutdown_signal(&self) -> watch::Receiver<bool> {
+        self.shutdown_rx.clone()
+    }
+
+    /// Returns whether safe mode was active at initialization.
+    pub fn is_safe_mode(&self) -> bool {
+        self.safe_mode
+    }
+
+    /// Returns a centralized system metrics snapshot via `spawn_blocking`.
+    pub async fn system_metrics_snapshot(&self) -> AppResult<SystemInfo> {
+        let sys_arc = self.sys.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut sys = sys_arc
+                .lock()
+                .map_err(|e| AppError::Platform(format!("System monitor lock error: {}", e)))?;
+            Ok(crate::system_analyzer::SystemAnalyzer::get_system_info_from(&mut sys))
+        })
+        .await
+        .map_err(|e| AppError::Platform(format!("System metrics task failed: {}", e)))?
+    }
+
+    /// Stops manager background workers cleanly WITHOUT terminating running Palworld servers.
+    pub async fn shutdown(&self) {
+        tracing::info!("Shutting down manager background services (PalServers remain untouched)");
+        self.ctx.emit(AppEvent::ShutdownRequested);
+        let _ = self.shutdown_tx.send(true);
+        self.scheduler.stop();
+        self.log_watcher.stop_all();
+        if self.discord_bot.is_running().await {
+            let _ = self.discord_bot.stop().await;
+        }
+    }
+}
+
+/// Convenience compatibility alias while migrated modules transition names.
+pub type AppState = ServiceHub;

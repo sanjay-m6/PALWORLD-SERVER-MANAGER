@@ -1,93 +1,51 @@
-# 🎮 Palworld Server Manager
+# Palworld Server Manager
 
-<div align="center">
+> **Native Rust Rework (`2.0.0-alpha.1` — Phase 1 Foundation)**
+>
+> The legacy Tauri 2 + React 19 release is preserved in Git at tag **`v1.11.0`** (`800c7fe`).
+> This branch is migrating the entire application to a **100% native Rust** desktop stack powered by **Iced 0.14 + WGPU**, with no Tauri, React, Node.js, or WebView runtime.
 
-![Palworld Server Manager Banner](src/Asset/pal.png)
+## Quick Start (Development)
 
-A professional, real-time administration dashboard and mod curation system for **Palworld Dedicated Servers**. Manage server instances, configure properties, watch logs in real-time, automate backups, and install mods directly from Nexus Mods and Modrinth.
+Requirements:
+- Rust stable toolchain (`rust-toolchain.toml` pins `stable` with `rustfmt` and `clippy`)
+- Platform graphics drivers compatible with WGPU (DirectX 12 / Vulkan / Metal)
 
-[![Discord Server](https://img.shields.io/discord/1524748938337320970?style=for-the-badge&logo=discord&logoColor=white&color=5865F2&label=Discord%20Server)](https://discord.gg/gSNpPXhecV)
-[![Get Support](https://img.shields.io/badge/Get%20Support-Discord-blue?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/gSNpPXhecV)
-[![Bug Reports](https://img.shields.io/badge/Bug%20Reports-Discord-red?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/gSNpPXhecV)
+```bash
+cargo run -p psm-desktop
+```
 
-</div>
+Run in safe mode (skips scheduler, Discord bot auto-start, and server auto-start):
 
----
+```bash
+cargo run -p psm-desktop -- --safe-mode
+```
 
-## 🌟 Key Features
+Build a release binary:
 
-* **⚡ Real-Time Console Monitor**
-  * Watch live server console logs, stdout, and stderr streams instantly within the app.
-* **📦 One-Click Mod Installation**
-  * Browse, search, filter, and install mods directly from Nexus Mods and Modrinth database integrations.
-* **💾 Automated Backup Engine**
-  * Keep your save game data safe with automatic, scheduled ZIP backup creation and easy restoration.
-* **⚙️ Visual Configuration Editor**
-  * Customize all server parameters (`PalWorldSettings.ini`) visually with sliders, toggles, and preset configurations.
-* **🌐 Easy Profile Presets**
-  * Apply pre-configured difficulty presets (`Casual`, `Balanced`, `PvP`, `Hardcore`, `Performance`) with a single click.
-* **🛡️ Integrated RCON Moderation**
-  * Moderate your active server with live player tables, broadcast announcements, and admin controls (Kick, Ban, Save, Shutdown).
-* **🔒 One-Click Firewall Configuration**
-  * Automatically register and configure inbound and outbound Windows Firewall rules for your server ports.
-* **🔄 Automated Restart Schedules**
-  * Keep server performance optimal by scheduling routine restarts.
-* **📈 Real-Time Server Telemetry**
-  * Monitor active player count, server ping, memory, and CPU utilization live.
+```bash
+cargo build --release -p psm-desktop
+```
 
----
+## Verification
 
-## 💬 Community, Support & Bug Reports
+```bash
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
 
-All support, discussions, and bug reports are handled through our official Discord server.
+## Architecture & Docs
 
-### 🚀 Get Involved
-* **💬 General Chat**: Meet other hosts and discuss server setups in `#general`.
-* **🛠️ Get Support**: Having installation or setup issues? Get help in `#installation-help` or `#server-setup`.
-* **🐛 Report Bugs**: Found an issue? Open a ticket or report it using the template in `#bug-reports`.
-* **💡 Suggest Features**: Suggest and vote on new ideas in `#feature-requests`.
+- [AGENTS.md](AGENTS.md) — Permanent engineering rules
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Native Cargo workspace & dependency boundaries
+- [docs/PHASE_STATUS.md](docs/PHASE_STATUS.md) — Current migration progress
+- [docs/ROADMAP.md](docs/ROADMAP.md) — 20-phase rework roadmap
+- [docs/COMMAND_MAPPING.md](docs/COMMAND_MAPPING.md) — All 114 legacy commands mapped
+- [docs/EVENT_MAPPING.md](docs/EVENT_MAPPING.md) — Legacy Tauri events → typed `AppEvent`
+- [docs/DATABASE_COMPATIBILITY.md](docs/DATABASE_COMPATIBILITY.md) — `palworld_manager.db` paths & recovery
 
-<div align="center">
+## License
 
-[👉 Join the Palworld Server Manager Discord 👈](https://discord.gg/gSNpPXhecV)
-
-</div>
-
----
-
-## 🚀 Getting Started
-
-### Installation
-1. Go to the [Releases](https://github.com/sanjay-m6/PALWORLD-SERVER-MANAGER/releases) page.
-2. Download the latest `.exe` installer.
-3. Run the installer and launch the app.
-4. *The in-app updater will automatically check for and notify you of new updates.*
-
-### Running Locally (For Contributors)
-To run and develop the project on your local machine:
-
-1. Clone this repository:
-   ```bash
-   git clone https://github.com/sanjay-m6/PALWORLD-SERVER-MANAGER.git
-   cd PALWORLD-SERVER-MANAGER
-   ```
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Run the application in development mode:
-   ```bash
-   npm run tauri dev
-   ```
-4. Build the application for production:
-   ```bash
-   npm run tauri build
-   ```
-
----
-
-## 📝 License & Credits
-
-* **Developer**: Sanjay
-* **License**: Licensed under the [Apache License 2.0](LICENSE).
-* **Copyright**: Copyright © 2026 Sanjay. All rights reserved.
+Apache-2.0 — see [LICENSE](LICENSE). Copyright © 2026 Sanjay.

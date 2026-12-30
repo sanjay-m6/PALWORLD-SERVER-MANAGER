@@ -1,0 +1,24 @@
+[package]
+name = "psm-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+psm-core = { workspace = true }
+directories = { workspace = true }
+single-instance = { workspace = true }
+rfd = { workspace = true }
+open = { workspace = true }
+tray-icon = { workspace = true }
+muda = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
