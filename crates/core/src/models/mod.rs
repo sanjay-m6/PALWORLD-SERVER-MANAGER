@@ -19,6 +19,6 @@ pub use operations::{
     RconResponse, SchedulerTask, ServerEvent, SystemInfo, UpdateCheckResult, UpdateDetectedPayload,
 };
 pub use server::{
-    CreateServerRequest, ExtendedServerDetails, RconConfig, RestApiConfig, Server, ServerPorts,
-    ServerStatus,
+    CreateServerRequest, ExtendedServerDetails, InstallationReadiness, RconConfig, RestApiConfig,
+    Server, ServerPorts, ServerRegistrationSpec, ServerStatus,
 };

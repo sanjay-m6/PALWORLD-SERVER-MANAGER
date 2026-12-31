@@ -4115,6 +4115,7 @@ dependencies = [
  "single-instance",
  "tempfile",
  "thiserror 2.0.27",
+ "tokio",
  "tracing",
  "tray-icon",
  "windows-sys 0.61.2",

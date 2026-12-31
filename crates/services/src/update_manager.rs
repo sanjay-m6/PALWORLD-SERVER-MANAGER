@@ -115,11 +115,9 @@ impl UpdateManager {
             .join("appmanifest_2394010.acf");
         if manifest_path.exists() {
             if let Ok(content) = std::fs::read_to_string(&manifest_path) {
-                let re = regex::Regex::new(r#""buildid"\s+"(\d+)""#).unwrap();
-                if let Some(caps) = re.captures(&content) {
-                    if let Some(m) = caps.get(1) {
-                        local_id = m.as_str().to_string();
-                    }
+                if let Some(bid) = crate::steamcmd_engine::parser::parse_manifest_build_id(&content)
+                {
+                    local_id = bid;
                 }
             }
         }
@@ -457,15 +455,20 @@ impl UpdateManager {
         let (install_path, active_branch, name, is_running) = {
             let db = app_state.db.lock().unwrap();
             let conn = db.get_connection().map_err(|e| anyhow::anyhow!(e))?;
-            let mut stmt =
-                conn.prepare("SELECT install_path, branch, name FROM servers WHERE id = ?1")?;
+            let mut stmt = conn.prepare(
+                "SELECT install_path, branch, name, is_remote FROM servers WHERE id = ?1",
+            )?;
             let row = stmt.query_row([server_id], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, i32>(3).unwrap_or(0) != 0,
                 ))
             })?;
+            if row.3 {
+                anyhow::bail!("Remote servers cannot be updated via local SteamCMD.");
+            }
             let is_running = app_state.process_manager.is_server_running(server_id);
             (row.0, row.1, row.2, is_running)
         };

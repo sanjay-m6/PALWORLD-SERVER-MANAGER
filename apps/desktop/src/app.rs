@@ -1,21 +1,25 @@
 //! Iced application wiring, bundled font registration, startup splash handoff,
-//! recovery actions, lifecycle handling, and graceful shutdown.
+//! Phase 4 production shell integration, native system tray, and graceful shutdown.
 
 use std::time::Instant;
 
 use iced::widget::image;
-use iced::{clipboard, window, Element, Size, Subscription, Task, Theme};
+use iced::{clipboard, window, Element, Point, Size, Subscription, Task, Theme};
+use psm_platform::desktop_integration::{primary_work_area, virtual_screen_bounds};
+use psm_platform::tray::{resolve_close_decision, CloseDecision, SystemTray, TrayStatus};
+use psm_platform::window_state::{validate_and_clamp_geometry, WindowPresentationState};
 use psm_theme::AppearanceMode;
 use psm_ui::assets::{bundled_fonts, cached_blurred_backdrop, cached_splash_artwork};
 
 use crate::message::Message;
+use crate::shell::{persistence, update, ShellMessage};
 use crate::startup::coordinator::{run_attempt_stream, StartupEvent, StartupRequest};
 use crate::startup::transition;
 use crate::startup::{
     CancelHandle, LaunchOptions, SplashAnimations, StartupMachine, StartupState, WindowPhase,
 };
 use crate::state::{AppState, DatabaseStatus, InitPhase};
-use crate::subscriptions::subscriptions;
+use crate::subscriptions::{subscriptions, SubscriptionInput, TrayEventHandle};
 use crate::views;
 
 pub fn run(
@@ -50,9 +54,11 @@ struct PalworldApp {
     window_id: Option<window::Id>,
     monitor_size: Option<Size>,
     compact_splash: bool,
-    decorations_restored: bool,
     is_slow_now: bool,
     deferred_services_launched: bool,
+    tray_initialized: bool,
+    tray: Option<SystemTray>,
+    tray_handle: Option<TrayEventHandle>,
     pending_close_window: Option<window::Id>,
 }
 
@@ -84,7 +90,7 @@ impl PalworldApp {
         let window_task = window::latest().map(Message::WindowIdentified);
 
         let mut tasks = vec![init_task, window_task];
-        // Decode only pal2.jpeg off-thread during splash; pal1.jpeg waits until main handoff.
+        // Decode only pal2.jpeg off-thread during splash; main backdrop waits until handoff.
         if !options.safe_mode {
             tasks.push(Task::perform(
                 async {
@@ -106,9 +112,11 @@ impl PalworldApp {
             window_id: None,
             monitor_size: None,
             compact_splash: options.compact_splash,
-            decorations_restored: false,
             is_slow_now: false,
             deferred_services_launched: false,
+            tray_initialized: false,
+            tray: None,
+            tray_handle: None,
             pending_close_window: None,
         };
 
@@ -128,17 +136,42 @@ impl PalworldApp {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let anim_sub = self.startup_anim.tick_subscription();
         let startup_active =
             self.startup.is_attempt_in_flight() && !self.startup.state.is_cancelling_or_stopping();
-        let watch_keyboard_dismiss = !matches!(self.startup.window_phase, WindowPhase::MainReady)
-            || self.startup.state.is_failed();
-        subscriptions(
-            self.state.events.clone(),
-            anim_sub,
+        let shell_active = matches!(
+            self.startup.window_phase,
+            WindowPhase::MainEntering | WindowPhase::MainReady
+        ) && !self.startup.state.is_failed();
+        let watch_startup_dismiss = !shell_active || self.startup.state.is_failed();
+        let dashboard_active = shell_active
+            && self.state.shell.history.current() == crate::navigation::Route::Dashboard
+            && !matches!(
+                self.state.shell.window_presentation,
+                WindowPresentationState::HiddenToTray | WindowPresentationState::Minimized
+            )
+            && self.state.hub.is_some();
+        let installations_active = shell_active
+            && self.state.shell.history.current() == crate::navigation::Route::Installations
+            && !matches!(
+                self.state.shell.window_presentation,
+                WindowPresentationState::HiddenToTray | WindowPresentationState::Minimized
+            )
+            && self.state.hub.is_some();
+
+        subscriptions(SubscriptionInput {
+            events: self.state.events.clone(),
+            startup_anim_sub: self.startup_anim.tick_subscription(),
+            shell_anim_sub: self.state.shell.animations.tick_subscription(),
             startup_active,
-            watch_keyboard_dismiss,
-        )
+            shell_active,
+            dashboard_active,
+            installations_active,
+            watch_startup_dismiss,
+            needs_toast_timer: shell_active && self.state.shell.needs_toast_timer(),
+            needs_persist_timer: shell_active && self.state.shell.needs_persist_timer(),
+            needs_dashboard_prefs_timer: shell_active && self.state.dashboard.needs_prefs_timer(),
+            tray_handle: self.tray_handle.clone(),
+        })
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -148,7 +181,11 @@ impl PalworldApp {
                 self.window_id = id;
                 self.startup.timings.mark_first_frame(now);
                 if let Some(wid) = id {
-                    return window::monitor_size(wid).map(Message::MonitorSizeKnown);
+                    return Task::batch([
+                        window::monitor_size(wid).map(Message::MonitorSizeKnown),
+                        window::scale_factor(wid)
+                            .map(|s| Message::Shell(ShellMessage::WindowScaleKnown(s))),
+                    ]);
                 }
                 Task::none()
             }
@@ -173,7 +210,6 @@ impl PalworldApp {
                 Task::none()
             }
             Message::SplashArtworkReady(handle) => {
-                // Ignore if splash has already been handed off and resources released.
                 if !matches!(self.startup.window_phase, WindowPhase::MainReady) {
                     self.splash_artwork = handle;
                 }
@@ -215,7 +251,7 @@ impl PalworldApp {
                 }
                 Task::none()
             }
-            Message::CancelStartup => self.request_cancel_or_close(self.window_id),
+            Message::CancelStartup => self.request_cancel_or_close(self.window_id, true),
             Message::RetryInit => self.start_retry(None, now),
             Message::RetryInitSafeMode => self.start_retry(Some(true), now),
             Message::ToggleFailureDetails => {
@@ -258,22 +294,74 @@ impl PalworldApp {
                 }
                 Task::none()
             }
-            Message::Navigate(route) => {
-                self.state.selected_route = route;
-                Task::none()
-            }
-            Message::ToggleAppearance => {
-                self.state.theme.mode = self.state.theme.mode.toggle();
-                Task::none()
-            }
             Message::EventReceived(event) => {
                 self.state.push_event_summary(&event);
                 Task::none()
             }
-            Message::CloseRequested(wid) => self.request_cancel_or_close(Some(wid)),
+            Message::CloseRequested(wid) => {
+                let in_shell = matches!(
+                    self.startup.window_phase,
+                    WindowPhase::MainEntering | WindowPhase::MainReady
+                ) && !self.startup.state.is_failed();
+                if in_shell {
+                    // Never silently abandon active SteamCMD installations on window close.
+                    let has_active_inst = self
+                        .state
+                        .hub
+                        .as_ref()
+                        .is_some_and(|h| h.installation_manager.has_active_jobs())
+                        || self.state.installations.has_active_jobs();
+                    if has_active_inst && !self.state.installations.active_exit_modal {
+                        self.state.installations.active_exit_modal = true;
+                        return Task::none();
+                    }
+                    let decision = resolve_close_decision(
+                        self.state.shell.close_policy,
+                        self.state.shell.tray_status.is_available(),
+                        false,
+                    );
+                    if decision == CloseDecision::HideToTray {
+                        let (t, _) = update::handle_shell_message(
+                            &mut self.state,
+                            Some(wid),
+                            ShellMessage::WindowClose,
+                            now,
+                        );
+                        return t;
+                    }
+                }
+                self.request_cancel_or_close(Some(wid), true)
+            }
             Message::ShutdownComplete(wid) => {
                 self.startup.mark_shutting_down();
+                self.tray = None;
+                self.tray_handle = None;
                 window::close(wid)
+            }
+            Message::Shell(shell_msg) => {
+                let (task, outcome) =
+                    update::handle_shell_message(&mut self.state, self.window_id, shell_msg, now);
+                if outcome == update::ShellOutcome::RequestExit {
+                    return self.request_cancel_or_close(self.window_id, true);
+                }
+                task
+            }
+            Message::Dashboard(dash_msg) => {
+                crate::dashboard::update::handle_dashboard_message(&mut self.state, dash_msg, now)
+            }
+            Message::Wizard(wiz_msg) => {
+                crate::server_wizard::update::handle_wizard_message(&mut self.state, wiz_msg, now)
+            }
+            Message::Installations(inst_msg) => {
+                let (task, outcome) = crate::installations::update::handle_installations_message(
+                    &mut self.state,
+                    inst_msg,
+                    now,
+                );
+                if outcome == Some(update::ShellOutcome::RequestExit) {
+                    return self.request_cancel_or_close(self.window_id, true);
+                }
+                task
             }
         }
     }
@@ -311,6 +399,15 @@ impl PalworldApp {
                     }
                     self.state.theme.a11y.reduced_motion = preferences.reduced_motion;
                 }
+                self.state.shell.apply_preferences(
+                    &preferences.shell,
+                    &self.state.servers,
+                    self.state.safe_mode,
+                );
+                let valid_ids: Vec<i64> = self.state.servers.iter().map(|s| s.id).collect();
+                self.state
+                    .dashboard
+                    .apply_preferences(preferences.dashboard, &valid_ids);
                 Task::none()
             }
             StartupEvent::Ready {
@@ -321,7 +418,6 @@ impl PalworldApp {
                     .startup
                     .mark_ready(attempt_id, payload.launch_context, now)
                 {
-                    // Stale or post-cancellation Ready: shut down its hub safely and discard!
                     let hub = payload.hub;
                     tokio::spawn(async move {
                         hub.shutdown().await;
@@ -339,6 +435,14 @@ impl PalworldApp {
                     last_init_ms: Some(payload.init_elapsed_ms),
                 };
                 self.state.servers = payload.servers;
+                self.state
+                    .dashboard
+                    .prune_removed_servers(&self.state.servers);
+                self.state
+                    .shell
+                    .history
+                    .reconcile_servers(&self.state.servers);
+                self.state.selected_route = self.state.shell.history.current();
                 self.state.hub = Some(payload.hub);
                 self.state.init_phase = InitPhase::Ready;
 
@@ -382,6 +486,8 @@ impl PalworldApp {
                 tracing::info!(attempt_id, "Startup attempt cancelled cleanly");
                 if self.startup.state == StartupState::Cancelling {
                     self.startup.mark_shutting_down();
+                    self.tray = None;
+                    self.tray_handle = None;
                     if let Some(wid) = self.pending_close_window.take().or(self.window_id) {
                         return window::close(wid);
                     }
@@ -404,33 +510,76 @@ impl PalworldApp {
             self.startup_anim.release_all();
         }
 
+        // Initialize native system tray once on the main thread (skip in safe mode).
+        if !self.tray_initialized {
+            self.tray_initialized = true;
+            if self.state.safe_mode {
+                self.state.shell.tray_status = TrayStatus::DisabledSafeMode;
+            } else {
+                match crate::load_tray_icon_rgba() {
+                    Some((rgba, w, h)) => {
+                        match SystemTray::build_with_events("Palworld Server Manager", rgba, w, h) {
+                            Ok((tray, rx)) => {
+                                self.tray = Some(tray);
+                                self.tray_handle = Some(TrayEventHandle::new(1, rx));
+                                self.state.shell.tray_status = TrayStatus::Available;
+                                tracing::info!("Native system tray initialized");
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = %err, "System tray unavailable; falling back to normal close behavior");
+                                self.state.shell.tray_status =
+                                    TrayStatus::Unavailable(err.to_string());
+                            }
+                        }
+                    }
+                    None => {
+                        self.state.shell.tray_status =
+                            TrayStatus::Unavailable("App icon decode failed".to_string());
+                    }
+                }
+            }
+        }
+
         let mut tasks = Vec::new();
         if let Some(wid) = self.window_id {
-            let target = transition::main_window_size(self.monitor_size);
-            tasks.push(window::set_max_size(wid, None));
-            tasks.push(window::set_min_size(
+            let scale = self.state.shell.scale_factor;
+            let work_area = primary_work_area(scale).or_else(|| {
+                self.monitor_size.map(|m| {
+                    psm_platform::window_state::ScreenBounds::new(0.0, 0.0, m.width, m.height)
+                })
+            });
+            let virtual_bounds = virtual_screen_bounds(scale).or(work_area);
+
+            let saved = if self.state.safe_mode {
+                // Safe mode ignores potentially problematic saved geometry without deleting it.
+                psm_platform::SavedWindowGeometry::default()
+            } else {
+                self.state.shell.saved_geometry
+            };
+            let restored = validate_and_clamp_geometry(saved, work_area, virtual_bounds);
+            let target = Size::new(restored.width, restored.height);
+            let pos = Point::new(restored.x, restored.y);
+            self.state.shell.window_presentation = if restored.maximized {
+                WindowPresentationState::Maximized
+            } else {
+                WindowPresentationState::Normal
+            };
+            self.state
+                .shell
+                .update_viewport(target, now, &self.state.theme);
+
+            // Apply deliberate decoration policy (custom frameless or native fallback; never blind toggle).
+            tasks.push(self.state.shell.decorations.apply_shell_policy(wid));
+            tasks.push(crate::shell::window_commands::apply_geometry(
                 wid,
-                Some(Size::new(
-                    transition::MAIN_MIN_WIDTH,
-                    transition::MAIN_MIN_HEIGHT,
-                )),
+                target,
+                pos,
+                restored.maximized,
             ));
-            tasks.push(window::set_resizable(wid, true));
-            if !self.decorations_restored {
-                tasks.push(window::toggle_decorations(wid));
-                self.decorations_restored = true;
-            }
-            tasks.push(window::resize(wid, target));
-            if let Some(mon) = self.monitor_size {
-                tasks.push(window::move_to(
-                    wid,
-                    transition::centered_position(mon, target),
-                ));
-            }
             tasks.push(window::gain_focus(wid));
         }
 
-        // Launch deferred background services once after main-window transition starts.
+        // Launch deferred background services once after main-window handoff.
         if !self.deferred_services_launched {
             if let Some(hub) = self.state.hub.clone() {
                 self.deferred_services_launched = true;
@@ -453,6 +602,15 @@ impl PalworldApp {
             ));
         }
 
+        // Kick off initial real monitoring sample once on the Dashboard.
+        if self.state.shell.history.current() == crate::navigation::Route::Dashboard {
+            tasks.push(crate::dashboard::update::schedule_immediate_refresh(
+                &mut self.state,
+                false,
+                now,
+            ));
+        }
+
         Task::batch(tasks)
     }
 
@@ -464,6 +622,7 @@ impl PalworldApp {
             self.state.safe_mode = true;
             self.state.theme.safe_mode = true;
             self.state.theme.mode = AppearanceMode::DarkOpaqueFallback;
+            self.state.shell.background_policy = crate::shell::BackgroundPolicy::SafeFallback;
         }
         self.state.begin_retry();
         self.is_slow_now = false;
@@ -487,6 +646,8 @@ impl PalworldApp {
                 self.state.theme.a11y.clamped_text_scale(),
                 self.compact_splash,
             );
+            // Ensure splash stays undecorated without double-toggling.
+            tasks.push(self.state.shell.decorations.ensure_decorations(wid, false));
             tasks.push(window::set_min_size(wid, Some(splash_sz)));
             tasks.push(window::set_max_size(wid, Some(splash_sz)));
             tasks.push(window::resize(wid, splash_sz));
@@ -494,8 +655,12 @@ impl PalworldApp {
         Task::batch(tasks)
     }
 
-    fn request_cancel_or_close(&mut self, window_id: Option<window::Id>) -> Task<Message> {
-        if self.state.shutdown_in_progress {
+    fn request_cancel_or_close(
+        &mut self,
+        window_id: Option<window::Id>,
+        explicit_exit: bool,
+    ) -> Task<Message> {
+        if self.state.shutdown_in_progress || !explicit_exit {
             return Task::none();
         }
         self.state.shutdown_in_progress = true;
@@ -503,12 +668,37 @@ impl PalworldApp {
         self.cancel_handle.cancel();
         self.startup.begin_cancel();
         self.startup_anim.release_all();
+        self.state.shell.animations.snap_all_idle();
         self.splash_artwork = None;
+        self.tray = None;
+        self.tray_handle = None;
+
+        let flush_prefs = (!self.state.safe_mode
+            && matches!(
+                self.startup.window_phase,
+                WindowPhase::MainEntering | WindowPhase::MainReady
+            ))
+        .then(|| {
+            (
+                self.state.shell.snapshot_preferences(),
+                self.state.dashboard.prefs.clone(),
+            )
+        });
 
         if let Some(hub) = self.state.hub.take() {
             let wid_opt = window_id;
             Task::perform(
                 async move {
+                    if let Some((shell_prefs, dash_prefs)) = flush_prefs {
+                        let db_arc = hub.db.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Ok(db) = db_arc.lock() {
+                                let _ = persistence::save_shell_preferences(&db, &shell_prefs);
+                                let _ = dash_prefs.save(&db);
+                            }
+                        })
+                        .await;
+                    }
                     hub.shutdown().await;
                     wid_opt
                 },
@@ -572,6 +762,6 @@ impl PalworldApp {
             );
         }
 
-        views::foundation::view(&self.state)
+        views::shell::view(&self.state)
     }
 }

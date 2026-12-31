@@ -32,6 +32,27 @@ pub enum AppEvent {
         server_id: i64,
         status: ServerStatus,
     },
+    /// Emitted strictly after a transactional local new-server registration commits.
+    /// Never carries credentials.
+    ServerRegistered {
+        server_id: i64,
+        name: String,
+        branch: String,
+    },
+    /// Emitted strictly after a non-destructive existing-server import commits.
+    /// Never carries credentials.
+    ServerImported {
+        server_id: i64,
+        name: String,
+        branch: String,
+    },
+    /// Emitted strictly after a remote-server registration commits.
+    /// Never carries credentials.
+    RemoteServerRegistered {
+        server_id: i64,
+        name: String,
+        verified: bool,
+    },
     ServerStarted {
         server_id: i64,
         timestamp: String,

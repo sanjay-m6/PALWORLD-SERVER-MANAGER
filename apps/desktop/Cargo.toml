@@ -13,6 +13,10 @@ path = "src/main.rs"
 [features]
 ui-gallery = []
 startup-preview = []
+shell-preview = []
+dashboard-preview = []
+wizard-preview = []
+installation-preview = []
 
 [dependencies]
 psm-core = { workspace = true }

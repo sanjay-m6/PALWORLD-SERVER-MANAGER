@@ -36,3 +36,20 @@ Legacy `src-tauri/src/lib.rs` automatically renamed a failing database to `palwo
   1. Close Palworld Server Manager (running `PalServer` processes stay alive).
   2. Copy `palworld_manager.db` (and any `-wal`/`-shm` sidecars) to a safe backup directory.
   3. Launch v1.11.0; schema remains backwards-compatible (Phase 1 adds no destructive schema changes).
+
+## Phase 6 Transactional Registration & Metadata Keys
+- **Zero schema-breaking migrations:** Phase 6 writes exclusively to the existing `servers` and `settings` tables.
+- **`Database::register_server_tx`** (`crates/database/src/servers.rs`):
+  - Opens `TransactionBehavior::Immediate` with strictly parameterized SQL.
+  - Rejects duplicate normalized local `install_path` rows (`is_remote = 0`), duplicate remote `(LOWER(TRIM(host)), game_port)` rows (`is_remote = 1`), and cross-column local port collisions (`game_port`, `query_port`, `rcon_port`, `rest_api_port`) strictly among `is_remote = 0`.
+  - Uses `INSERT INTO servers` (never `INSERT OR REPLACE`) and relies on SQLite `AUTOINCREMENT` for `server.id`.
+  - Stores two non-sensitive per-server keys in `settings`:
+    - `server_install_readiness_{id}` (`installation_required` | `existing_detected` | `installation_incomplete` | `remote_registration` | `unknown`)
+    - `server_artwork_{id}` (optional `0`–`4` index into bundled `assets/backgrounds/pal1..pal5.jpeg`)
+  - Credential storage note: `admin_password` and `server_password` continue using the legacy `servers` columns in plaintext SQLite (not encrypted at rest in `v2.0.0-alpha.1`), explicitly disclosed in the Security step UI.
+
+## Phase 7 Installation Metadata & Recovery Usage
+- Reuses existing `installation_history`, `installation_recovery`, and `settings` tables (zero schema changes or migrations added).
+- `InstallationManager` now stores actual `branch`, `build_id`, transfer metrics, duration, and redacted notes in `installation_history` (fixing legacy hardcoded `"public"` / `"v1.0.0"`).
+- `installation_recovery` stores lightweight checkpoint fields only (`logs = ""`), avoiding unbounded console text inside SQLite.
+- `server_install_readiness_{id}` transitions to `installation_verified` strictly after `verify_installation` passes, preserving `existing_detected` provenance on imported servers.

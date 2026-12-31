@@ -13,7 +13,7 @@ use crate::assets::{icon_sized, Icon};
 use crate::components::buttons::{icon_button, ButtonSize};
 use crate::components::surfaces::card;
 
-pub use charts::{circular_progress, line_chart, sparkline, LineChartSeries};
+pub use charts::{area_line_chart, circular_progress, line_chart, sparkline, LineChartSeries};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServerVisualStatus {

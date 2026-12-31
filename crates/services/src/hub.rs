@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use psm_core::error::{AppError, AppResult};
 use psm_core::events::{AppEvent, EventBus, NotificationLevel};
 use psm_core::models::{
-    InstallProgressPayload, InstallState, LogLine, ServerStatus, SystemInfo, UpdateDetectedPayload,
+    InstallProgressPayload, InstallState, LogLine, ProcessStats, Server, ServerStatus, SystemInfo,
+    UpdateDetectedPayload,
 };
 use psm_database::Database;
 use psm_platform::AppPaths;
@@ -559,6 +560,132 @@ impl ServiceHub {
         .map_err(|e| AppError::Platform(format!("System metrics task failed: {}", e)))?
     }
 
+    /// Collects host metrics (including host uptime) and verified process stats for the
+    /// requested `(server_id, pid, install_path)` targets in a **single** `spawn_blocking`
+    /// lock on the shared `System` instance (zero duplicate `sysinfo` scanners).
+    ///
+    /// Rejects any PID whose executable path no longer belongs to `install_path` to protect
+    /// against OS PID reuse.
+    pub async fn host_and_process_snapshot(
+        &self,
+        targets: Vec<(i64, u32, String)>,
+    ) -> AppResult<(HostSnapshot, HashMap<i64, ProcessStats>)> {
+        let sys_arc = self.sys.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut sys = sys_arc
+                .lock()
+                .map_err(|e| AppError::Platform(format!("System monitor lock error: {}", e)))?;
+            let info = crate::system_analyzer::SystemAnalyzer::get_system_info_from(&mut sys);
+            let host_uptime_seconds = sysinfo::System::uptime();
+
+            let mut proc_stats = HashMap::new();
+            if !targets.is_empty() {
+                let pids: Vec<sysinfo::Pid> = targets
+                    .iter()
+                    .map(|(_, pid, _)| sysinfo::Pid::from_u32(*pid))
+                    .collect();
+                sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&pids), true);
+                let core_count = sys.cpus().len().max(1) as f32;
+
+                for (server_id, pid, install_path) in targets {
+                    let Some(process) = sys.process(sysinfo::Pid::from_u32(pid)) else {
+                        continue;
+                    };
+                    let exe_path = process
+                        .exe()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let name = process.name().to_string_lossy().to_lowercase();
+                    // Verify process identity against expected executable & install path (guards PID reuse).
+                    let looks_like_pal =
+                        name.contains("palserver") || exe_path.to_lowercase().contains("palserver");
+                    if !looks_like_pal
+                        || !crate::server_lifecycle::process_belongs_to_install_path(
+                            &exe_path,
+                            &install_path,
+                        )
+                    {
+                        continue;
+                    }
+                    let raw_cpu = process.cpu_usage();
+                    let cpu_usage = if raw_cpu.is_finite() && raw_cpu >= 0.0 {
+                        (raw_cpu / core_count).clamp(0.0, 100.0)
+                    } else {
+                        0.0
+                    };
+                    proc_stats.insert(
+                        server_id,
+                        ProcessStats {
+                            pid,
+                            cpu_usage,
+                            memory_mb: process.memory() / 1024 / 1024,
+                            uptime_seconds: process.run_time(),
+                            thread_count: 0,
+                        },
+                    );
+                }
+            }
+
+            Ok((
+                HostSnapshot {
+                    info,
+                    host_uptime_seconds,
+                },
+                proc_stats,
+            ))
+        })
+        .await
+        .map_err(|e| AppError::Platform(format!("Host/process metrics task failed: {}", e)))?
+    }
+
+    /// Returns verified `(server_id, pid, install_path)` pairs for locally tracked servers.
+    pub fn tracked_process_targets(&self, servers: &[Server]) -> Vec<(i64, u32, String)> {
+        servers
+            .iter()
+            .filter(|s| !s.is_remote)
+            .filter_map(|s| {
+                let pid = self.process_manager.get_server_pid(s.id)?;
+                Some((s.id, pid, s.install_path.to_string_lossy().to_string()))
+            })
+            .collect()
+    }
+
+    /// Queries disk free/total space for the requested server install directories.
+    /// Intended for infrequent refreshes (every 30–60s).
+    pub async fn disk_space_snapshot(
+        &self,
+        server_paths: Vec<(i64, PathBuf)>,
+    ) -> AppResult<Vec<DiskVolumeSnapshot>> {
+        tokio::task::spawn_blocking(move || {
+            let disks = sysinfo::Disks::new_with_refreshed_list();
+            let mut results = Vec::with_capacity(server_paths.len());
+            for (server_id, path) in server_paths {
+                let mut best_len = 0usize;
+                let mut found: Option<(u64, u64)> = None;
+                for disk in &disks {
+                    let mount = disk.mount_point();
+                    if path.starts_with(mount) {
+                        let len = mount.to_string_lossy().len();
+                        if len >= best_len {
+                            best_len = len;
+                            found = Some((disk.available_space(), disk.total_space()));
+                        }
+                    }
+                }
+                if let Some((available_bytes, total_bytes)) = found {
+                    results.push(DiskVolumeSnapshot {
+                        server_id,
+                        available_bytes,
+                        total_bytes,
+                    });
+                }
+            }
+            Ok(results)
+        })
+        .await
+        .map_err(|e| AppError::Platform(format!("Disk snapshot task failed: {}", e)))?
+    }
+
     /// Stops manager background workers cleanly WITHOUT terminating running Palworld servers.
     pub async fn shutdown(&self) {
         tracing::info!("Shutting down manager background services (PalServers remain untouched)");
@@ -570,6 +697,21 @@ impl ServiceHub {
             let _ = self.discord_bot.stop().await;
         }
     }
+}
+
+/// Host metrics snapshot paired with OS uptime seconds.
+#[derive(Debug, Clone)]
+pub struct HostSnapshot {
+    pub info: SystemInfo,
+    pub host_uptime_seconds: u64,
+}
+
+/// Verified volume space snapshot for a server installation directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskVolumeSnapshot {
+    pub server_id: i64,
+    pub available_bytes: u64,
+    pub total_bytes: u64,
 }
 
 /// Convenience compatibility alias while migrated modules transition names.

@@ -18,3 +18,11 @@
 - **High-Contrast / Reduced Motion / Reduced Transparency:** Verified in `07-startup-opaque-fallback.png`, `08-startup-high-contrast.png`, and `09-startup-reduced-motion.png` (static progress indicator under reduced motion, artwork suppressed in safe mode/HC/reduced transparency, `borders::EMPHASIS` high-contrast framing).
 - **Non-Color Progress & Error Clarity:** Progress stages always pair textual copy with the 3px bar; recovery panels pair `Icon::AlertTriangle`, clear copy, and labeled action buttons.
 - **Known Gap Remains:** Iced `0.14.0` still provides no AccessKit screen-reader tree exposure; full screen-reader support is **not** claimed.
+
+## Implemented in Phase 4 (Application Shell)
+- **Keyboard Shortcuts & Focus:** Centralized shortcuts (`Ctrl+K`, `Ctrl+B`, `Alt+Left/Right`, `Ctrl+1/2`, `Ctrl+,`, `Ctrl+Shift+N`, `F1`, `Alt+Space`, `Esc`) preserve native text-editing keys (`Ctrl+C/V/X/A/Z/Y`) inside focused inputs and ignore key-repeat for toggles/navigation. Command palette auto-focuses its search input via stable `widget::Id` and supports `Up`/`Down`/`Home`/`End`/`Enter`/`Esc`.
+- **Large Text & Compact Layout:** Tested at `text_scale = 1.3` (`20-large-text.png`) and `1024×640` (`13-compact-1024x640.png`); title-bar search moves cleanly to the toolbar at `text_scale >= 1.2` or width `< 1180px`, and sidebar collapses automatically without overwriting saved user preference.
+- **High Contrast & Reduced Transparency:** Verified in `17-high-contrast.png`, `18-opaque-fallback.png`, and `19-safe-mode.png` (artwork suppressed, solid opaque fills, high-contrast borders).
+- **Tooltips & Truncation:** Collapsed sidebar items, truncated breadcrumbs, contextual long server names, window controls, and bell button all provide explicit tooltips.
+- **Solid Floating Overlays:** Command palette, notification drawer, toasts, and dropdowns use opaque fills (`a = 1.0`) to eliminate linear-sRGB text ghosting behind foreground content.
+- **Known Gap Remains:** Iced `0.14.0` still exposes no AccessKit screen-reader tree.

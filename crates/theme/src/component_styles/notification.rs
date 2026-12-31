@@ -48,7 +48,8 @@ pub fn toast_container(cfg: &ThemeConfig, tone: FeedbackTone) -> container::Styl
     let c = cfg.colors();
     let fg = tone.color(cfg);
     container::Style {
-        background: Some(Background::Color(with_alpha(c.surface_elevated, 0.96))),
+        // Solid fill avoids linear-sRGB ghosting of bright text underneath floating toasts.
+        background: Some(Background::Color(with_alpha(c.surface_elevated, 1.0))),
         border: Border {
             color: with_alpha(fg, 0.65),
             width: borders::HAIRLINE,

@@ -945,9 +945,7 @@ impl PreviewApp {
 
     fn view(&self) -> Element<'_, PreviewMsg> {
         if self.show_foundation {
-            // Note: foundation view produces Message; render compact summary via splash-free
-            // synthetic foundation adapter using a zero-cost map from Message.
-            return views::foundation::view(&self.foundation).map(|_| PreviewMsg::Exit);
+            return views::shell::view(&self.foundation).map(|_| PreviewMsg::Exit);
         }
 
         if let Some(ref failure) = self.failure {

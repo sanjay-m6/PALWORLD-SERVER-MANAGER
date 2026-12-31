@@ -11,7 +11,11 @@ use psm_core::{redact::redact_sensitive_text, AppEvent};
 use psm_services::ServiceHub;
 use psm_theme::{AppearanceMode, ThemeConfig};
 
+use crate::dashboard::DashboardState;
+use crate::installations::InstallationsState;
 use crate::navigation::Route;
+use crate::server_wizard::WizardState;
+use crate::shell::ShellState;
 use crate::startup::LaunchContext;
 use crate::windows::WindowRegistry;
 
@@ -48,6 +52,10 @@ pub struct AppState {
     pub events: EventBus,
     pub hub: Option<Arc<ServiceHub>>,
     pub windows: WindowRegistry,
+    pub shell: ShellState,
+    pub dashboard: DashboardState,
+    pub wizard: WizardState,
+    pub installations: InstallationsState,
 }
 
 impl AppState {
@@ -63,7 +71,7 @@ impl AppState {
             init_phase: InitPhase::Initializing,
             db_status: DatabaseStatus::default(),
             servers: Vec::new(),
-            selected_route: Route::Foundation,
+            selected_route: Route::Dashboard,
             theme: ThemeConfig {
                 mode: if safe_mode {
                     AppearanceMode::DarkOpaqueFallback
@@ -79,20 +87,89 @@ impl AppState {
             events: EventBus::default(),
             hub: None,
             windows: WindowRegistry::default(),
+            // Splash starts undecorated (`false`).
+            shell: ShellState::new(safe_mode, false),
+            dashboard: DashboardState::default(),
+            wizard: WizardState::default(),
+            installations: InstallationsState::new(),
         }
     }
 
     pub fn push_event_summary(&mut self, event: &AppEvent) {
-        if let AppEvent::ServerStatusChanged { server_id, status } = event {
-            if let Some(srv) = self.servers.iter_mut().find(|s| s.id == *server_id) {
-                srv.status = status.clone();
+        match event {
+            AppEvent::ServerStatusChanged { server_id, status } => {
+                if let Some(srv) = self.servers.iter_mut().find(|s| s.id == *server_id) {
+                    srv.status = status.clone();
+                }
             }
+            AppEvent::ServerStarted {
+                server_id,
+                timestamp,
+            } => {
+                if let Some(srv) = self.servers.iter_mut().find(|s| s.id == *server_id) {
+                    srv.status = psm_core::models::ServerStatus::Online;
+                    srv.last_started = Some(timestamp.clone());
+                }
+            }
+            AppEvent::ServerStopped { server_id, .. } => {
+                if let Some(srv) = self.servers.iter_mut().find(|s| s.id == *server_id) {
+                    srv.status = psm_core::models::ServerStatus::Stopped;
+                }
+            }
+            AppEvent::ServerCrashed { server_id, .. } => {
+                if let Some(srv) = self.servers.iter_mut().find(|s| s.id == *server_id) {
+                    srv.status = psm_core::models::ServerStatus::Crashed;
+                }
+            }
+            AppEvent::InstallationProgress(inst) => {
+                if inst.is_installing {
+                    self.dashboard
+                        .active_installs
+                        .insert(inst.server_id, inst.clone());
+                } else {
+                    self.dashboard.active_installs.remove(&inst.server_id);
+                }
+            }
+            AppEvent::InstallationCompleted { server_id }
+            | AppEvent::InstallationFailed { server_id, .. }
+            | AppEvent::InstallationCancelled { server_id } => {
+                self.dashboard.active_installs.remove(server_id);
+            }
+            AppEvent::BackupStarted { server_id } => {
+                self.dashboard
+                    .active_backups
+                    .insert(*server_id, "Creating backup…".to_string());
+            }
+            AppEvent::BackupRestoreProgress { server_id, stage } => {
+                self.dashboard
+                    .active_backups
+                    .insert(*server_id, stage.clone());
+            }
+            AppEvent::BackupCompleted { server_id, .. }
+            | AppEvent::BackupFailed { server_id, .. } => {
+                self.dashboard.active_backups.remove(server_id);
+            }
+            _ => {}
         }
+
+        self.dashboard.activity.ingest(event, &self.servers);
+        self.installations.ingest_event(event);
+
         let summary = redact_sensitive_text(&format!("{event:?}"));
         if self.recent_events.len() >= MAX_RECENT_EVENTS {
             self.recent_events.pop_front();
         }
         self.recent_events.push_back(summary);
+
+        if let Some(toast) = self
+            .shell
+            .notifications
+            .ingest_app_event(event, self.safe_mode)
+        {
+            self.shell
+                .toasts
+                .push(toast.tone, toast.title, toast.message);
+        }
     }
 
     pub fn begin_retry(&mut self) {
@@ -130,10 +207,17 @@ mod tests {
 
     #[test]
     fn navigation_tracks_implemented_vs_pending_phases() {
-        assert!(Route::Foundation.is_implemented());
-        assert!(!Route::Dashboard.is_implemented());
-        assert_eq!(Route::Dashboard.target_phase(), Some(5));
-        assert_eq!(Route::Settings.target_phase(), Some(17));
+        assert!(Route::Dashboard.is_implemented());
+        assert!(Route::Servers.is_implemented());
+        assert!(Route::Installations.is_implemented());
+        assert!(Route::Help.is_implemented());
+        assert!(Route::About.is_implemented());
+        assert!(!Route::Backups.is_implemented());
+        assert_eq!(Route::Backups.target_phase(), Some(12));
+        assert_eq!(Route::Scheduler.target_phase(), Some(13));
+        assert_eq!(Route::Mods.target_phase(), Some(14));
+        assert_eq!(Route::NetworkAndFirewall.target_phase(), Some(15));
+        assert_eq!(Route::Discord.target_phase(), Some(16));
     }
 
     #[test]

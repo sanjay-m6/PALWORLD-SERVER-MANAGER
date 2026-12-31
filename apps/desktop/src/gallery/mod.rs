@@ -824,7 +824,7 @@ impl GalleryState {
 
     fn view(&self) -> Element<'_, GalleryMsg> {
         if self.section == GallerySection::FoundationPreview {
-            return views::foundation::view(&self.synthetic_foundation)
+            return views::shell::view(&self.synthetic_foundation)
                 .map(|_| GalleryMsg::SelectSection(GallerySection::Overview));
         }
 

@@ -20,6 +20,8 @@ use psm_platform::AppPaths;
 use psm_services::ServiceHub;
 use psm_theme::AppearanceMode;
 
+use crate::dashboard::preferences::DashboardPreferences;
+use crate::shell::persistence::{load_shell_preferences, ShellPreferences};
 use crate::startup::copy::{self, StartupLocale};
 use crate::startup::first_launch::{classify_launch, LaunchClassificationInput, LaunchContext};
 use crate::startup::progress::StartupProgress;
@@ -32,6 +34,8 @@ pub struct LoadedPreferences {
     pub locale: StartupLocale,
     pub preferred_mode: Option<AppearanceMode>,
     pub reduced_motion: bool,
+    pub shell: ShellPreferences,
+    pub dashboard: DashboardPreferences,
 }
 
 impl Default for LoadedPreferences {
@@ -40,6 +44,8 @@ impl Default for LoadedPreferences {
             locale: StartupLocale::En,
             preferred_mode: None,
             reduced_motion: false,
+            shell: ShellPreferences::default(),
+            dashboard: DashboardPreferences::default(),
         }
     }
 }
@@ -382,11 +388,15 @@ pub fn run_attempt_stream(req: StartupRequest) -> impl Stream<Item = StartupEven
                     "dark" | "dark_glass" => Some(AppearanceMode::DarkGlass),
                     _ => None,
                 };
+                let shell_prefs = load_shell_preferences(&pref_db);
+                let dashboard_prefs = DashboardPreferences::load(&pref_db);
                 (
                     LoadedPreferences {
                         locale: StartupLocale::from_code(&lang),
                         preferred_mode,
                         reduced_motion,
+                        shell: shell_prefs,
+                        dashboard: dashboard_prefs,
                     },
                     first_launch_marker,
                     has_existing_user_data,

@@ -17,6 +17,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use psm_core::error::{AppError, AppResult};
 use rusqlite::Connection;
+pub use servers::RegistrationDbError;
 
 /// Read-only diagnostic snapshot of the active SQLite connection.
 #[derive(Debug, Clone)]

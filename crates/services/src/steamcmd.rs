@@ -3,7 +3,6 @@ use anyhow::{Context, Result};
 ///
 /// Downloads, installs, and manages SteamCMD for Palworld Dedicated Server installation.
 /// Palworld Dedicated Server Steam App ID: 2394010
-use std::io::Cursor;
 use std::path::PathBuf;
 
 const PALWORLD_SERVER_APP_ID: &str = "2394010";
@@ -128,57 +127,37 @@ impl SteamCmdService {
         Ok(default_exe)
     }
 
-    /// Download and install SteamCMD
+    /// Download and install SteamCMD safely via staged HTTPS download + traversal-guarded extraction.
     pub async fn install(&self) -> Result<()> {
         let install_dir = self.get_steamcmd_dir();
-        if !install_dir.exists() {
-            std::fs::create_dir_all(&install_dir)?;
-        }
-
         log::info!("[STEAMCMD] Downloading SteamCMD from {}", STEAMCMD_URL);
-        let response = reqwest::get(STEAMCMD_URL)
-            .await
-            .context("Failed to download SteamCMD")?;
-
-        let bytes = response
-            .bytes()
-            .await
-            .context("Failed to read SteamCMD download")?;
-
-        let target_dir = install_dir.clone();
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            #[cfg(target_os = "windows")]
-            {
-                let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-                archive.extract(&target_dir)?;
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let decoder = flate2::read::GzDecoder::new(Cursor::new(bytes));
-                let mut archive = tar::Archive::new(decoder);
-                archive.unpack(&target_dir)?;
-            }
-            Ok(())
-        })
-        .await??;
-
-        // Belt-and-suspenders: make sure the launcher script is executable. Archive
-        // permission bits aren't always reliably preserved across extraction methods.
-        #[cfg(not(target_os = "windows"))]
-        {
-            let exe = install_dir.join("steamcmd.sh");
-            if exe.exists() {
-                use std::os::unix::fs::PermissionsExt;
-                if let Ok(meta) = std::fs::metadata(&exe) {
-                    let mut perms = meta.permissions();
-                    perms.set_mode(perms.mode() | 0o111);
-                    let _ = std::fs::set_permissions(&exe, perms);
-                }
-            }
-        }
-
+        crate::steamcmd_engine::bootstrap::install_steamcmd_safe(
+            &install_dir,
+            STEAMCMD_URL,
+            |_| {},
+        )
+        .await?;
         log::info!("[STEAMCMD] Installed at {:?}", install_dir);
         Ok(())
+    }
+
+    /// Explicit user-initiated SteamCMD setup reporting real download/extraction progress.
+    pub async fn install_with_progress<F>(&self, on_progress: F) -> Result<PathBuf>
+    where
+        F: FnMut(crate::steamcmd_engine::BootstrapProgress) + Send,
+    {
+        let install_dir = self.get_steamcmd_dir();
+        crate::steamcmd_engine::bootstrap::install_steamcmd_safe(
+            &install_dir,
+            STEAMCMD_URL,
+            on_progress,
+        )
+        .await
+    }
+
+    /// Non-invasive SteamCMD discovery (never downloads or launches executables).
+    pub fn discover(&self, custom_path: Option<&str>) -> crate::steamcmd_engine::SteamCmdDiscovery {
+        crate::steamcmd_engine::detect_steamcmd(custom_path, &self.get_steamcmd_exe())
     }
 
     /// Install or update Palworld Dedicated Server

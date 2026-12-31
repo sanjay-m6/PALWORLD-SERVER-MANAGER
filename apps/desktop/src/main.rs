@@ -2,10 +2,14 @@
 
 mod app;
 mod bootstrap;
+mod dashboard;
 #[cfg(feature = "ui-gallery")]
 mod gallery;
+mod installations;
 mod message;
 mod navigation;
+mod server_wizard;
+mod shell;
 mod startup;
 mod state;
 mod subscriptions;
@@ -70,6 +74,46 @@ fn main() -> iced::Result {
             "Launching isolated Phase 3 startup splash preview"
         );
         return startup::preview::run(preview_opts, load_window_icon());
+    }
+
+    #[cfg(feature = "shell-preview")]
+    if args.iter().any(|a| a == "--shell-preview") {
+        let preview_opts = shell::preview::ShellPreviewOptions::from_args(&args);
+        tracing::info!(
+            ?preview_opts,
+            "Launching isolated Phase 4 application shell preview"
+        );
+        return shell::preview::run(preview_opts, load_window_icon());
+    }
+
+    #[cfg(feature = "dashboard-preview")]
+    if args.iter().any(|a| a == "--dashboard-preview") {
+        let preview_opts = dashboard::preview::DashboardPreviewOptions::from_args(&args);
+        tracing::info!(
+            ?preview_opts,
+            "Launching isolated Phase 5 dashboard preview"
+        );
+        return dashboard::preview::run(preview_opts, load_window_icon());
+    }
+
+    #[cfg(feature = "wizard-preview")]
+    if args.iter().any(|a| a == "--wizard-preview") {
+        let preview_opts = server_wizard::preview::WizardPreviewOptions::from_args(&args);
+        tracing::info!(
+            ?preview_opts,
+            "Launching isolated Phase 6 server creation & import wizard preview"
+        );
+        return server_wizard::preview::run(preview_opts, load_window_icon());
+    }
+
+    #[cfg(feature = "installation-preview")]
+    if args.iter().any(|a| a == "--installation-preview") {
+        let preview_opts = installations::preview::InstallationPreviewOptions::from_args(&args);
+        tracing::info!(
+            ?preview_opts,
+            "Launching isolated Phase 7 installation manager preview"
+        );
+        return installations::preview::run(preview_opts, load_window_icon());
     }
 
     tracing::info!(
@@ -138,9 +182,14 @@ fn init_logging() {
 }
 
 fn load_window_icon() -> Option<window::Icon> {
+    let (raw, width, height) = load_tray_icon_rgba()?;
+    window::icon::from_rgba(raw, width, height).ok()
+}
+
+pub(crate) fn load_tray_icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
     let decoded = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();
     let (width, height) = decoded.dimensions();
-    window::icon::from_rgba(decoded.into_raw(), width, height).ok()
+    Some((decoded.into_raw(), width, height))
 }
 
 pub(crate) fn main_logo_handle() -> iced::widget::image::Handle {

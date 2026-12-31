@@ -26,3 +26,29 @@ All internal events flow through `psm_core::events::EventBus` (bounded `tokio::s
 - `SettingsChanged { key }`
 - `ApplicationError { context, message }`
 - `ShutdownRequested`
+
+## Phase 5 Dashboard Event Consumers (`AppState::push_event_summary` & `HealthTracker`)
+- `ServerStarted`, `ServerStopped`, `ServerCrashed`, `ServerStatusChanged` update `AppState::servers` status immediately and append bounded entries to `DashboardState::activity` (`MAX_ACTIVITY_ENTRIES = 10`).
+- `ServerCrashLoop`, `InstallationCompleted`, `InstallationFailed`, `BackupCompleted`, `BackupFailed`, and `SchedulerTaskCompleted` populate `DashboardState::activity` (secrets redacted via `redact_sensitive_text`).
+- `InstallationProgress`, `InstallationCompleted`, `InstallationFailed`, and `InstallationCancelled` maintain `DashboardState::active_installs` (determinate progress bar only when verified bytes/percent exist).
+- `BackupStarted`, `BackupRestoreProgress`, `BackupCompleted`, and `BackupFailed` maintain `DashboardState::active_backups` (indeterminate progress bar).
+- `HealthTracker` emits deduplicated `AppEvent::Notification { desktop: false, .. }` alerts on sustained host CPU/RAM pressure (`>90%` for `>=30s`, recovery `<80%`) and low disk free (`<8 GiB`, recovery `>=10 GiB`).
+- No per-sample CPU ticks or raw log lines enter `ActivityTimeline`.
+
+## Phase 6 Server Creation & Import Events (`server_registration::register_server_db_only`)
+Emitted strictly **after** `Database::register_server_tx` commits (`IMMEDIATE` transaction). None of these variants carry passwords, webhook URLs, API keys, or tokens.
+
+| Native `AppEvent` Variant | Payload | Producer | Consumers |
+| --- | --- | --- | --- |
+| `ServerRegistered` | `{ server_id, name, branch }` | `server_registration::register_server_db_only` (`CreateLocal`) | `AppState::push_event_summary` → `ActivityTimeline`, `NotificationCenter` |
+| `ServerImported` | `{ server_id, name, branch }` | `server_registration::register_server_db_only` (`ImportExisting`) | `AppState::push_event_summary` → `ActivityTimeline`, `NotificationCenter` |
+| `RemoteServerRegistered` | `{ server_id, name, verified }` | `server_registration::register_server_db_only` (`RegisterRemote`) | `AppState::push_event_summary` → `ActivityTimeline`, `NotificationCenter` |
+
+## Phase 7 Installation Manager Producers & Consumers
+`InstallationManager` now emits typed `AppEvent`s directly (without relying on `emit_legacy`):
+- `InstallationStarted { server_id, branch }` → `ActivityTimeline`
+- `InstallationProgress(InstallState)` (throttled `220ms`) → `DashboardState::active_installs`, `InstallationsState::transfer_series`
+- `InstallationLog { server_id, line }` (CR-progress skipped) → `InstallationsState::consoles` (bounded per server)
+- `InstallationCompleted { server_id }` → `DashboardState::active_installs`, `ActivityTimeline`, `NotificationCenter` (dedup key `inst-ok-{id}`), `InstallationsState::notice`
+- `InstallationFailed { server_id, error }` → `DashboardState::active_installs`, `ActivityTimeline`, `NotificationCenter` (pinned critical, dedup key `inst-err-{id}`), `InstallationsState::notice`
+- `InstallationCancelled { server_id }` → `DashboardState::active_installs`, `ActivityTimeline`, `NotificationCenter` (dedup key `inst-cancel-{id}`), `InstallationsState::notice`

@@ -61,6 +61,7 @@ pub fn recovery_window_size(details_expanded: bool, text_scale: f32) -> Size {
 }
 
 /// Computes the target main-window size safely clamped to the active monitor work area.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn main_window_size(monitor_size: Option<Size>) -> Size {
     match monitor_size {
         Some(mon) => {
@@ -76,6 +77,7 @@ pub fn main_window_size(monitor_size: Option<Size>) -> Size {
 }
 
 /// Computes a centered top-left window position for `target_size` on `monitor_size`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn centered_position(monitor_size: Size, target_size: Size) -> Point {
     let x = ((monitor_size.width - target_size.width) * 0.5).max(0.0);
     let y = ((monitor_size.height - target_size.height) * 0.5).max(0.0);

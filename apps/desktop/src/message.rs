@@ -4,7 +4,10 @@ use iced::widget::image;
 use iced::{window, Size};
 use psm_core::AppEvent;
 
-use crate::navigation::Route;
+use crate::dashboard::DashboardMessage;
+use crate::installations::InstallationsMessage;
+use crate::server_wizard::WizardMessage;
+use crate::shell::ShellMessage;
 use crate::startup::StartupEvent;
 
 /// Typed application messages processed on the Iced update loop.
@@ -25,9 +28,11 @@ pub enum Message {
     CopyDiagnostics,
     DiagnosticsCopied,
     OpenDataFolder,
-    Navigate(Route),
-    ToggleAppearance,
     EventReceived(AppEvent),
     CloseRequested(window::Id),
     ShutdownComplete(window::Id),
+    Shell(ShellMessage),
+    Dashboard(DashboardMessage),
+    Wizard(WizardMessage),
+    Installations(InstallationsMessage),
 }

@@ -1,7 +1,9 @@
 # Startup Architecture (Phase 3)
 
 ## Overview
-Palworld Server Manager uses a **single native Iced 0.14.0 + WGPU 27.0.1 window** that opens in compact borderless splash configuration (`600 × 340` logical px; `520 × 300` compact fallback), executes real staged initialization off the UI thread, and transitions smoothly into the existing Phase 2 foundation window (`1400 × 900`, `min_size: 1024 × 640`, native decorations restored, resizable).
+Palworld Server Manager uses a **single native Iced 0.14.0 + WGPU 27.0.1 window** that opens in compact borderless splash configuration (`600 × 340` logical px; `520 × 300` compact fallback), executes real staged initialization off the UI thread, and transitions seamlessly into the **Phase 4 production application shell** (`1400 × 900`, `min_size: 1024 × 640`, custom frameless title bar on Windows/X11 or native decoration fallback on Wayland/unsupported hosts, resizable).
+
+Shell preferences (window geometry, sidebar state, last valid route, close policy, background policy) load inside Stage 4 (`LoadingPreferences`) using the already-opened database—zero duplicate DB initialization or `ServiceHub` reconstruction.
 
 This eliminates duplicate taskbar icons, duplicate visible windows, secondary processes, and redundant WGPU adapters/devices.
 

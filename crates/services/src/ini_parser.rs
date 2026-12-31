@@ -10,11 +10,14 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Parse a PalWorldSettings.ini file into a key-value map
+/// Parse a PalWorldSettings.ini file into a key-value map.
+/// Handles UTF-8 BOM, CRLF/LF endings, quoted strings containing commas or parens,
+/// escaped quotes (`\"`), nested parentheses, and preserves unknown keys verbatim.
 pub fn parse_palworld_settings(content: &str) -> HashMap<String, String> {
     let mut settings = HashMap::new();
+    let stripped = content.strip_prefix('\u{FEFF}').unwrap_or(content);
 
-    for line in content.lines() {
+    for line in stripped.lines() {
         let trimmed = line.trim();
 
         // Find if line contains OptionSettings
@@ -27,15 +30,40 @@ pub fn parse_palworld_settings(content: &str) -> HashMap<String, String> {
                 // Remove trailing ')' if exists
                 let option_content = option_content.trim_end_matches(')');
 
-                // Parse comma-separated Key=Value pairs
-                // Handle nested parentheses for complex values
+                // Parse comma-separated Key=Value pairs respecting quotes and nested parens
                 let mut current_key = String::new();
                 let mut current_value = String::new();
                 let mut in_value = false;
-                let mut paren_depth = 0;
+                let mut in_quotes = false;
+                let mut escaped = false;
+                let mut paren_depth = 0usize;
 
                 for ch in option_content.chars() {
+                    if in_quotes {
+                        if in_value {
+                            current_value.push(ch);
+                        } else {
+                            current_key.push(ch);
+                        }
+                        if escaped {
+                            escaped = false;
+                        } else if ch == '\\' {
+                            escaped = true;
+                        } else if ch == '"' {
+                            in_quotes = false;
+                        }
+                        continue;
+                    }
+
                     match ch {
+                        '"' => {
+                            in_quotes = true;
+                            if in_value {
+                                current_value.push(ch);
+                            } else {
+                                current_key.push(ch);
+                            }
+                        }
                         '(' => {
                             paren_depth += 1;
                             if in_value {
@@ -43,7 +71,7 @@ pub fn parse_palworld_settings(content: &str) -> HashMap<String, String> {
                             }
                         }
                         ')' => {
-                            paren_depth -= 1;
+                            paren_depth = paren_depth.saturating_sub(1);
                             if in_value {
                                 current_value.push(ch);
                             }
@@ -53,7 +81,7 @@ pub fn parse_palworld_settings(content: &str) -> HashMap<String, String> {
                         }
                         ',' if paren_depth == 0 => {
                             // End of a key=value pair
-                            if !current_key.is_empty() {
+                            if !current_key.trim().is_empty() {
                                 settings.insert(
                                     current_key.trim().to_string(),
                                     current_value.trim().to_string(),
@@ -74,7 +102,7 @@ pub fn parse_palworld_settings(content: &str) -> HashMap<String, String> {
                 }
 
                 // Don't forget the last pair
-                if !current_key.is_empty() {
+                if !current_key.trim().is_empty() {
                     settings.insert(
                         current_key.trim().to_string(),
                         current_value.trim().to_string(),

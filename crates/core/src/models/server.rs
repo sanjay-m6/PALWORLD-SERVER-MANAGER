@@ -129,3 +129,74 @@ pub struct ExtendedServerDetails {
     pub game_version: String,
     pub server_version: String,
 }
+
+/// Installation readiness recorded at registration time (Phase 6 → Phase 7 handoff).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallationReadiness {
+    #[default]
+    InstallationRequired,
+    ExistingDetected,
+    InstallationIncomplete,
+    InstallationVerified,
+    RemoteRegistration,
+    Unknown,
+}
+
+impl InstallationReadiness {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            InstallationReadiness::InstallationRequired => "installation_required",
+            InstallationReadiness::ExistingDetected => "existing_detected",
+            InstallationReadiness::InstallationIncomplete => "installation_incomplete",
+            InstallationReadiness::InstallationVerified => "installation_verified",
+            InstallationReadiness::RemoteRegistration => "remote_registration",
+            InstallationReadiness::Unknown => "unknown",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            InstallationReadiness::InstallationRequired => "Installation required",
+            InstallationReadiness::ExistingDetected => "Existing installation detected",
+            InstallationReadiness::InstallationIncomplete => "Installation incomplete",
+            InstallationReadiness::InstallationVerified => "Installation verified",
+            InstallationReadiness::RemoteRegistration => "Remote registration",
+            InstallationReadiness::Unknown => "Unknown installation state",
+        }
+    }
+}
+
+/// Typed, DB-only server registration specification used by the Phase 6 wizard.
+/// Preserves compatibility with legacy `CreateServerRequest` callers while capturing
+/// `branch`, `rcon_enabled`, `rest_api_enabled`, `save_path`, `startup_args`, and `optimize_ram`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerRegistrationSpec {
+    pub name: String,
+    pub description: String,
+    pub install_path: String,
+    pub save_path: String,
+    pub branch: String,
+    pub preset: String,
+    pub game_port: u16,
+    pub query_port: u16,
+    pub rcon_port: u16,
+    pub rcon_enabled: bool,
+    pub rest_api_port: u16,
+    pub rest_api_enabled: bool,
+    pub max_players: u32,
+    pub admin_password: String,
+    pub server_password: Option<String>,
+    pub is_public: bool,
+    pub auto_start: bool,
+    pub auto_restart: bool,
+    pub run_as_admin: bool,
+    pub optimize_ram: bool,
+    pub startup_args: Option<String>,
+    pub host: String,
+    pub is_remote: bool,
+    pub is_import: bool,
+    pub artwork_index: Option<u8>,
+    pub readiness: InstallationReadiness,
+}

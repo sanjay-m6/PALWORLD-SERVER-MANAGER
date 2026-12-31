@@ -8,17 +8,85 @@ use std::sync::OnceLock;
 use iced::widget::image::Handle;
 use image::imageops::FilterType;
 
+#[cfg(test)]
 const DEFAULT_BACKDROP_JPEG: &[u8] = include_bytes!("../../../../assets/backgrounds/pal1.jpeg");
+const SERVER_CARD_ART_1: &[u8] = include_bytes!("../../../../assets/backgrounds/pal1.jpeg");
 const SPLASH_ARTWORK_JPEG: &[u8] = include_bytes!("../../../../assets/backgrounds/pal2.jpeg");
+const SERVER_CARD_ART_3: &[u8] = include_bytes!("../../../../assets/backgrounds/pal3.jpeg");
+const SERVER_CARD_ART_4: &[u8] = include_bytes!("../../../../assets/backgrounds/pal4.jpeg");
+const SERVER_CARD_ART_5: &[u8] = include_bytes!("../../../../assets/backgrounds/pal5.jpeg");
 
 static CACHED_BLURRED_BACKDROP: OnceLock<Option<Handle>> = OnceLock::new();
 static CACHED_SPLASH_ARTWORK: OnceLock<Option<Handle>> = OnceLock::new();
+static CACHED_SERVER_CARDS: OnceLock<[Option<Handle>; 5]> = OnceLock::new();
+
+/// Returns a deterministic cached artwork banner (`400×120` RGBA) for a server card,
+/// cropping out the baked top-left logo and applying a dark bottom scrim for legibility.
+/// At most five small handles are ever decoded regardless of server count.
+pub fn cached_server_card_artwork(server_id: i64) -> Option<Handle> {
+    let bank = CACHED_SERVER_CARDS.get_or_init(|| {
+        [
+            build_card_banner(SERVER_CARD_ART_1, 400, 120),
+            build_card_banner(SPLASH_ARTWORK_JPEG, 400, 120),
+            build_card_banner(SERVER_CARD_ART_3, 400, 120),
+            build_card_banner(SERVER_CARD_ART_4, 400, 120),
+            build_card_banner(SERVER_CARD_ART_5, 400, 120),
+        ]
+    });
+    let idx = (server_id.unsigned_abs() % 5) as usize;
+    bank[idx].clone()
+}
+
+/// Decodes `bytes`, crops out the top wordmark band, scales to `target_w × target_h`,
+/// and applies a dark gradient scrim protecting status badges and card content edges.
+pub fn build_card_banner(bytes: &[u8], target_w: u32, target_h: u32) -> Option<Handle> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let (src_w, src_h) = (decoded.width(), decoded.height());
+    if src_w < 32 || src_h < 32 {
+        return None;
+    }
+    let crop_y = (src_h as f32 * 0.22).round() as u32;
+    let crop_h = src_h.saturating_sub(crop_y).max(32);
+    let cropped = decoded.crop_imm(0, crop_y, src_w, crop_h);
+    let out_w = target_w.max(64);
+    let out_h = target_h.max(32);
+    let resized = cropped.resize_to_fill(out_w, out_h, FilterType::Triangle);
+    let mut rgba = resized.to_rgba8();
+
+    let (bg_r, bg_g, bg_b) = (12.0_f32, 19.0_f32, 31.0_f32);
+    for y in 0..out_h {
+        let ny = y as f32 / (out_h.saturating_sub(1).max(1)) as f32;
+        let top = (1.0 - (ny / 0.35).clamp(0.0, 1.0)).powi(2) * 0.34;
+        let bottom = ((ny - 0.30) / 0.70).clamp(0.0, 1.0).powf(1.4) * 0.78;
+        let scrim = top.max(bottom).max(0.20).clamp(0.20, 0.90);
+        let keep = 1.0 - scrim;
+        for x in 0..out_w {
+            let px = rgba.get_pixel_mut(x, y);
+            px[0] = (px[0] as f32 * 0.88 * keep + bg_r * scrim)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            px[1] = (px[1] as f32 * 0.94 * keep + bg_g * scrim)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            px[2] = (px[2] as f32 * 1.02 * keep + bg_b * scrim)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            px[3] = 255;
+        }
+    }
+
+    let (w, h) = rgba.dimensions();
+    Some(Handle::from_rgba(w, h, rgba.into_raw()))
+}
 
 /// Computes or returns the cached downsampled pre-blurred backdrop handle.
 /// Safe to call repeatedly across redraws — decoding and blurring run at most once.
+///
+/// Uses `pal2.jpeg` cropped below the baked top-left logo so the main workspace shares
+/// the same cool dark-navy / cyan palette as the Phase 3 startup splash.
 pub fn cached_blurred_backdrop() -> Option<Handle> {
     CACHED_BLURRED_BACKDROP
-        .get_or_init(|| build_blurred_backdrop(DEFAULT_BACKDROP_JPEG, 320, 180, 12.0))
+        .get_or_init(|| build_cropped_blurred_backdrop(SPLASH_ARTWORK_JPEG, 0.21, 320, 180, 14.0))
         .clone()
 }
 
@@ -88,6 +156,29 @@ pub fn build_splash_artwork(bytes: &[u8], target_w: u32, target_h: u32) -> Optio
 
     let (w, h) = rgba.dimensions();
     Some(Handle::from_rgba(w, h, rgba.into_raw()))
+}
+
+/// Decodes `bytes`, crops away the top fraction (`crop_top_frac`), downsamples to
+/// `target_w × target_h`, applies `fast_blur(sigma)`, and returns an RGBA `Handle`.
+pub fn build_cropped_blurred_backdrop(
+    bytes: &[u8],
+    crop_top_frac: f32,
+    target_w: u32,
+    target_h: u32,
+    sigma: f32,
+) -> Option<Handle> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let (src_w, src_h) = (decoded.width(), decoded.height());
+    if src_w < 32 || src_h < 32 {
+        return None;
+    }
+    let crop_y = (src_h as f32 * crop_top_frac.clamp(0.0, 0.5)).round() as u32;
+    let crop_h = src_h.saturating_sub(crop_y).max(32);
+    let cropped = decoded.crop_imm(0, crop_y, src_w, crop_h);
+    let small = cropped.resize_to_fill(target_w.max(32), target_h.max(32), FilterType::Triangle);
+    let blurred = image::imageops::fast_blur(&small.to_rgba8(), sigma.max(0.5));
+    let (w, h) = blurred.dimensions();
+    Some(Handle::from_rgba(w, h, blurred.into_raw()))
 }
 
 /// Decodes `bytes`, downsamples to `target_w × target_h`, applies `fast_blur(sigma)`,
